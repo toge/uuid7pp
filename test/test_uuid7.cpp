@@ -126,9 +126,20 @@ TEST_CASE("UUID Conversion and Formatting", "[uuid]") {
 
     SECTION("std::format integration") {
         CHECK(std::format("{}", u) == uuid7pp::to_string(u));
+        CHECK(std::format("{:x}", u) == uuid7pp::to_string(u));
         CHECK(std::format("{:X}", u) == uuid7pp::to_string(u, true, true));
         CHECK(std::format("{:n}", u) == uuid7pp::to_string(u, false, false));
         CHECK(std::format("{:N}", u) == uuid7pp::to_string(u, false, true));
+    }
+
+    SECTION("Invalid UUID format specifiers") {
+        // Check parse directly: vformat itself can reject unconsumed characters.
+        for (std::string_view spec : {"z}", "xx}", "N0"}) {
+            CAPTURE(spec);
+            std::format_parse_context ctx{spec};
+            CHECK_THROWS_AS(std::formatter<uuid7pp::uuid>{}.parse(ctx), std::format_error);
+        }
+        CHECK_THROWS_AS(std::vformat("{:xx}", std::make_format_args(u)), std::format_error);
     }
 }
 
