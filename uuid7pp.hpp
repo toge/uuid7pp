@@ -558,10 +558,17 @@ struct std::formatter<uuid7pp::uuid> {
   /**
    * @brief フォーマット文字列をパースする
    */
-  constexpr auto parse(std::format_parse_context& ctx) noexcept {
+  constexpr auto parse(std::format_parse_context& ctx) {
     auto it = ctx.begin();
     if (it != ctx.end() && (*it == 'x' || *it == 'X' || *it == 'n' || *it == 'N')) {
       format_type = *it++;
+    }
+    if (it != ctx.end() && *it != '}') {
+#if !defined(UUID7PP_WASIP1) && (defined(__cpp_exceptions) || defined(_CPPUNWIND))
+      throw std::format_error("invalid UUID format specifier");
+#else
+      std::abort();
+#endif
     }
     return it;
   }
