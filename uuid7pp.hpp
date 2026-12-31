@@ -12,6 +12,7 @@
 #include <array>
 #include <bit>
 #include <compare>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -114,17 +115,45 @@ struct state {
 /**
  * @brief SIMD用：16進数文字(ASCII)を数値(0-15)に変換する
  * @param v 16個のASCII文字を含む128ビットレジスタ
- * @return 16個の数値(ニブル)を含むレジスタ。無効な文字は15より大きい値になる。
+ * @param is_valid 各文字が16進数文字かどうかを表すマスクの出力先
+ * @return 16個の数値(ニブル)を含むレジスタ。無効な文字に対応する値は不定。
  */
-static inline auto hex_to_nibble_simd(simde__m128i v) noexcept -> simde__m128i {
-  auto const mask_num = simde_mm_and_si128(simde_mm_cmplt_epi8(v, simde_mm_set1_epi8('9' + 1)),
-                                         simde_mm_cmpgt_epi8(v, simde_mm_set1_epi8('0' - 1)));
-  auto const v_num = simde_mm_sub_epi8(v, simde_mm_set1_epi8('0'));
+static inline auto hex_to_nibble_simd(simde__m128i v, simde__m128i& is_valid) noexcept -> simde__m128i {
+  auto const mask0f = simde_mm_set1_epi8(0x0F);
+  auto const lo = simde_mm_and_si128(v, mask0f);
+  auto const hi = simde_mm_and_si128(simde_mm_srli_epi16(v, 4), mask0f);
 
-  auto const v_lower = simde_mm_or_si128(v, simde_mm_set1_epi8(0x20));
-  auto const v_alpha = simde_mm_sub_epi8(v_lower, simde_mm_set1_epi8('a' - 10));
+  // 各下位ニブルで許可される上位ニブル (3: '0'-'9', 4/6: 'A'-'F'/'a'-'f') のビットマスク
+  auto const allowed_hi = simde_mm_shuffle_epi8(
+    simde_mm_setr_epi8(0x08, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58, 0x08,
+                       0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    lo);
+  auto const hi_bit = simde_mm_shuffle_epi8(
+    simde_mm_setr_epi8(0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00,
+                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    hi);
+  auto const zero = simde_mm_setzero_si128();
+  is_valid = simde_mm_cmpgt_epi8(simde_mm_and_si128(allowed_hi, hi_bit), zero);
 
-  return simde_mm_blendv_epi8(v_alpha, v_num, mask_num);
+  auto const nibble_offset = simde_mm_shuffle_epi8(
+    simde_mm_setr_epi8(0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x09, 0x00,
+                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    hi);
+  return simde_mm_add_epi8(lo, nibble_offset);
+}
+
+/**
+ * @brief 64bit値をビッグエンディアンに変換する (バイト列のエンディアンを吸収)
+ */
+static inline auto to_big_endian(uint64_t const v) noexcept -> uint64_t {
+  static_assert(std::endian::native == std::endian::little ||
+                std::endian::native == std::endian::big,
+                "Unsupported endianness");
+  if constexpr (std::endian::native == std::endian::little) {
+    return std::byteswap(v);
+  } else {
+    return v;
+  }
 }
 
 template <bool Upper, bool Hyphen>
@@ -165,6 +194,7 @@ static inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
 template <bool ExpectHyphen>
 static inline auto from_chars_impl(std::string_view s) noexcept -> std::optional<uuid> {
     alignas(16) char clean[32];
+    char const* hex = s.data();
     if constexpr (ExpectHyphen) {
         if (s.length() != 36) return std::nullopt;
         if (s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-') [[unlikely]] return std::nullopt;
@@ -176,18 +206,17 @@ static inline auto from_chars_impl(std::string_view s) noexcept -> std::optional
         copy_hex(14, 12, 4);
         copy_hex(19, 16, 4);
         copy_hex(24, 20, 12);
+        hex = clean;
     } else {
         if (s.length() != 32) return std::nullopt;
-        // <algorithm> の std::copy_n は freestanding 指定外のため単純ループで代替
-        for (int i = 0; i < 32; ++i) clean[i] = s[i];
     }
 
-    auto const v1{simde_mm_loadu_si128(reinterpret_cast<simde__m128i const*>(clean))};
-    auto const v2{simde_mm_loadu_si128(reinterpret_cast<simde__m128i const*>(clean + 16))};
-    auto const n1{hex_to_nibble_simd(v1)};
-    auto const n2{hex_to_nibble_simd(v2)};
-    if (simde_mm_movemask_epi8(simde_mm_cmpgt_epi8(n1, simde_mm_set1_epi8(15))) ||
-        simde_mm_movemask_epi8(simde_mm_cmpgt_epi8(n2, simde_mm_set1_epi8(15)))) [[unlikely]] return std::nullopt;
+    auto const v1{simde_mm_loadu_si128(reinterpret_cast<simde__m128i const*>(hex))};
+    auto const v2{simde_mm_loadu_si128(reinterpret_cast<simde__m128i const*>(hex + 16))};
+    simde__m128i valid1, valid2;
+    auto const n1{hex_to_nibble_simd(v1, valid1)};
+    auto const n2{hex_to_nibble_simd(v2, valid2)};
+    if (simde_mm_movemask_epi8(simde_mm_and_si128(valid1, valid2)) != 0xFFFF) [[unlikely]] return std::nullopt;
 
     alignas(16) uint8_t nibbles[32];
     simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(nibbles), n1);
@@ -235,13 +264,29 @@ private:
    * @param st 初期化対象の状態
    * @note wasip1 環境では std::random_device が利用できないため、
    *       固定シード (0) で初期化する。シード制御が必要な場合は seed() を呼ぶこと。
+   *       ホスト環境で std::random_device が例外を送出した場合は時刻とアドレスから
+   *       フォールバックシードを生成し、noexcept を維持する。
+   *       例外無効ビルドでは捕捉できないため、その場合は std::terminate となる。
    */
   static auto initialize(detail::state& st) noexcept -> void {
 #if defined(UUID7PP_WASIP1)
     expand_seed(st, 0);
 #else
+    auto seed_value = uint64_t{0};
+#if defined(__cpp_exceptions)
+    try {
+      auto rd{std::random_device{}};
+      seed_value = (static_cast<uint64_t>(rd()) << 32) | rd();
+    } catch (...) {
+      seed_value = static_cast<uint64_t>(
+                       std::chrono::steady_clock::now().time_since_epoch().count())
+                   ^ static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&st));
+    }
+#else
     auto rd{std::random_device{}};
-    expand_seed(st, (static_cast<uint64_t>(rd()) << 32) | rd());
+    seed_value = (static_cast<uint64_t>(rd()) << 32) | rd();
+#endif
+    expand_seed(st, seed_value);
 #endif
   }
 
@@ -255,13 +300,30 @@ private:
   static inline auto pack(uint64_t const ms, uint16_t const counter, uint64_t const entropy) noexcept -> uuid {
     auto const high_final{((ms & 0xFFFF'FFFF'FFFFu) << 16) | (0x7000u | (counter & 0x0FFFu))};
     auto const low_final{(entropy & 0x3FFF'FFFF'FFFF'FFFFu) | 0x8000'0000'0000'0000u};
-    // ponytail: std::byteswap is single bswap on x86, cheaper than simde shuffle
-    auto const hi_be{std::byteswap(high_final)};
-    auto const lo_be{std::byteswap(low_final)};
+    // std::byteswap is a single bswap on little-endian x86, cheaper than simde shuffle.
+    auto const hi_be{detail::to_big_endian(high_final)};
+    auto const lo_be{detail::to_big_endian(low_final)};
     uuid res;
     std::memcpy(res.data.data(), &hi_be, sizeof(hi_be));
     std::memcpy(res.data.data() + 8, &lo_be, sizeof(lo_be));
     return res;
+  }
+
+  /**
+   * @brief 次のUUID用のタイムスタンプとカウンタを進める
+   * @param st 生成器の状態
+   * @param ms 要求されたミリ秒タイムスタンプ
+   */
+  static inline auto next_index(detail::state& st, uint64_t const ms) noexcept -> void {
+    if (ms > st.last_ms) [[likely]] {
+      st.last_ms = ms;
+      st.counter = 0;
+    } else if (st.counter < 0x0FFF) [[likely]] {
+      st.counter++;
+    } else {
+      st.last_ms = st.last_ms + 1;
+      st.counter = 0;
+    }
   }
 
 public:
@@ -323,26 +385,7 @@ public:
       initialize(st);
     }
 
-    if (ms > st.last_ms) [[likely]] {
-      st.last_ms = ms;
-      st.counter = 0;  // 進んだらカウンタをリセット (RFC 9562 Method 1)
-    } else if (ms == st.last_ms) {
-      if (st.counter < 0x0FFF) [[likely]] {
-        st.counter++;
-      } else {
-        st.last_ms = ms + 1;  // 飽和: タイムスタンプを 1 進める
-        st.counter = 0;
-      }
-    } else {
-      // 過去の時刻: last_ms を維持し、飽和時のみタイムスタンプを進める
-      if (st.counter < 0x0FFF) [[likely]] {
-        st.counter++;
-      } else {
-        st.last_ms = st.last_ms + 1;
-        st.counter = 0;
-      }
-    }
-
+    next_index(st, ms);
     return pack(st.last_ms, st.counter, st.rng.next());
   }
 
@@ -354,24 +397,25 @@ public:
     if (!st.initialized) [[unlikely]] initialize(st);
 
     auto const now{std::chrono::system_clock::now()};
-    auto ms{static_cast<uint64_t>(
+    auto const ms{static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count())};
 
-    // wall clock 基準。last_ms と異なれば (過去の巻き戻し含む) counter を 0 から再開。
-    // 同一 ms での連続 batch のみ counter を継続し単調増加を保つ (RFC 9562 Method 1)。
-    if (ms != st.last_ms) [[likely]] {
-      st.last_ms = ms;
-      st.counter = 0;
-    }
-
-    for (std::size_t i = 0; i < n; ++i) {
-      if (st.counter == 0x0FFF) [[unlikely]] {
-        st.last_ms = st.last_ms + 1;  // 飽和: タイムスタンプを 1 進める
-        st.counter = 0;
+    // 単調増加を保つため、壁時計が過去に戻っても last_ms を巻き戻さない。
+    next_index(st, ms);
+    auto last_ms{st.last_ms};
+    auto counter{st.counter};
+    out[0] = pack(last_ms, counter, st.rng.next());
+    for (std::size_t i = 1; i < n; ++i) {
+      if (counter < 0x0FFF) [[likely]] {
+        ++counter;
+      } else {
+        ++last_ms;
+        counter = 0;
       }
-      out[i] = pack(st.last_ms, st.counter, st.rng.next());
-      ++st.counter;
+      out[i] = pack(last_ms, counter, st.rng.next());
     }
+    st.last_ms = last_ms;
+    st.counter = counter;
     return n;
   }
 #endif
@@ -486,7 +530,7 @@ constexpr auto is_v7(uuid const& u) noexcept -> bool {
 inline auto extract_timestamp_fast(uuid const& u) noexcept -> uint64_t {
     uint64_t v;
     std::memcpy(&v, u.data.data(), sizeof(v));
-    return std::byteswap(v) >> 16;
+    return detail::to_big_endian(v) >> 16;
 }
 
 #if !defined(UUID7PP_WASIP1)
@@ -531,10 +575,13 @@ struct std::hash<uuid7pp::uuid> {
    * @return 計算されたハッシュ値
    */
   auto operator()(uuid7pp::uuid const& u) const noexcept -> std::size_t {
-    auto const* p = reinterpret_cast<uint64_t const*>(u.data.data());
-    auto h1 = p[0];
-    auto h2 = p[1];
-    h1 ^= h2 + 0x9e3779b9 + (h1 << 6) + (h1 >> 2);
+    uint64_t h1, h2;
+    std::memcpy(&h1, u.data.data(), sizeof(h1));
+    std::memcpy(&h2, u.data.data() + 8, sizeof(h2));
+    h1 ^= h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2);
+    if constexpr (sizeof(std::size_t) < sizeof(uint64_t)) {
+      h1 ^= (h1 >> 32);
+    }
     return static_cast<std::size_t>(h1);
   }
 };
@@ -560,10 +607,17 @@ struct std::formatter<uuid7pp::uuid> {
   /**
    * @brief フォーマット文字列をパースする
    */
-  constexpr auto parse(std::format_parse_context& ctx) noexcept {
+  constexpr auto parse(std::format_parse_context& ctx) {
     auto it = ctx.begin();
     if (it != ctx.end() && (*it == 'x' || *it == 'X' || *it == 'n' || *it == 'N')) {
       format_type = *it++;
+    }
+    if (it != ctx.end() && *it != '}') {
+#if !defined(UUID7PP_WASIP1) && (defined(__cpp_exceptions) || defined(_CPPUNWIND))
+      throw std::format_error("invalid UUID format specifier");
+#else
+      std::abort();
+#endif
     }
     return it;
   }
