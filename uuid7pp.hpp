@@ -20,6 +20,7 @@
 #include <optional>
 
 #if !defined(UUID7PP_WASIP1)
+#include <atomic>
 #include <chrono>
 #include <random>
 #endif
@@ -111,6 +112,49 @@ struct state {
   uint16_t counter{0}; /**< 同一ミリ秒内での単調増加カウンタ */
   bool initialized{false}; /**< 初期化済みフラグ */
 };
+
+/**
+ * @brief splitmix64 の攪拌ステップ
+ * @param z 攪拌対象の値
+ * @return 攪拌後の値
+ */
+constexpr auto splitmix64_mix(uint64_t z) noexcept -> uint64_t {
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  return z ^ (z >> 31);
+}
+
+/**
+ * @brief 複数のエントロピー源を攪拌して1つのシード値にまとめる
+ */
+constexpr auto mix_seed_sources(uint64_t const a, uint64_t const b, uint64_t const c,
+                                uint64_t const d, uint64_t const e, uint64_t const f) noexcept -> uint64_t {
+  auto h = splitmix64_mix(a ^ 0x9e3779b97f4a7c15ULL);
+  h = splitmix64_mix(h ^ b);
+  h = splitmix64_mix(h ^ c);
+  h = splitmix64_mix(h ^ d);
+  h = splitmix64_mix(h ^ e);
+  h = splitmix64_mix(h ^ f);
+  return h;
+}
+
+#if !defined(UUID7PP_WASIP1)
+/**
+ * @brief std::random_device 失敗時のフォールバックシードを生成する
+ * @param st スレッドローカル状態 (アドレスをエントロピーに含める)
+ * @return 攪拌済みのシード値
+ */
+inline auto fallback_seed(state const& st) noexcept -> uint64_t {
+  static std::atomic<std::uintptr_t> seq{0};
+  auto const steady{static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
+  auto const system{static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count())};
+  auto const counter{static_cast<uint64_t>(seq.fetch_add(1, std::memory_order_relaxed))};
+  auto const state_addr{static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&st))};
+  auto const stack_addr{static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&steady))};
+  auto const seq_addr{static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&seq))};
+  return mix_seed_sources(steady, system, counter, state_addr, stack_addr, seq_addr);
+}
+#endif
 
 /**
  * @brief SIMD用：16進数文字(ASCII)を数値(0-15)に変換する
@@ -250,10 +294,8 @@ private:
   static auto expand_seed(detail::state& st, uint64_t const seed_value) noexcept -> void {
     // splitmix64 で 4 ワードに展開する (8 回の rd 呼び出しより約 182us 高速)
     auto splitmix = [s = seed_value]() mutable -> uint64_t {
-      uint64_t z = (s += 0x9e3779b97f4a7c15ULL);
-      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-      z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-      return z ^ (z >> 31);
+      s += 0x9e3779b97f4a7c15ULL;
+      return detail::splitmix64_mix(s);
     };
     for (auto& val : st.rng.s) val = splitmix();
     st.initialized = true;
@@ -264,7 +306,8 @@ private:
    * @param st 初期化対象の状態
    * @note wasip1 環境では std::random_device が利用できないため、
    *       固定シード (0) で初期化する。シード制御が必要な場合は seed() を呼ぶこと。
-   *       ホスト環境で std::random_device が例外を送出した場合は時刻とアドレスから
+   *       ホスト環境で std::random_device が例外を送出した場合は、複数の時刻源・
+   *       単調増加カウンタ・スレッド/アドレス固有値を splitmix64 で攪拌した
    *       フォールバックシードを生成し、noexcept を維持する。
    *       例外無効ビルドでは捕捉できないため、その場合は std::terminate となる。
    */
@@ -278,9 +321,7 @@ private:
       auto rd{std::random_device{}};
       seed_value = (static_cast<uint64_t>(rd()) << 32) | rd();
     } catch (...) {
-      seed_value = static_cast<uint64_t>(
-                       std::chrono::steady_clock::now().time_since_epoch().count())
-                   ^ static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&st));
+      seed_value = detail::fallback_seed(st);
     }
 #else
     auto rd{std::random_device{}};
