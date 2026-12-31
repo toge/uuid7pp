@@ -336,23 +336,82 @@ TEST_CASE("generator::generate_batch saturation returns full count", "[perf][sat
     }
 }
 
-TEST_CASE("generator::generate_batch ignores future-tainted last_ms", "[perf][batch]") {
+TEST_CASE("generator::generate_batch preserves monotonicity after future generate_at", "[perf][batch]") {
   uuid7pp::generator::reset();
-    // わずか未来を指定して last_ms を汚染 (飽和しない 1 回のみ)
+    // わずか未来を指定して last_ms を進める (飽和しない 1 回のみ)
     auto const now{std::chrono::system_clock::now()};
     auto const future_ms{static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()) + 1000};
-    (void)uuid7pp::generator::generate_at(future_ms);
+    auto const u_future = uuid7pp::generator::generate_at(future_ms);
 
-    // batch は wall clock 基準で「今」から再開するため、future より過去の時刻で生成される
+    // batch は壁時計が過去でも last_ms を巻き戻さず、直前の UUID より大きい値を生成する
     alignas(16) uuid7pp::uuid buf[4];
     auto const k = uuid7pp::generator::generate_batch(buf, 4);
     CHECK(k == 4);
     for (std::size_t i = 0; i < 4; ++i) {
-        auto const bts = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                uuid7pp::extract_timestamp(buf[i]).time_since_epoch()).count());
-        CHECK(bts < future_ms);
+        CHECK(u_future.data < buf[i].data);
+        if (i > 0) CHECK(buf[i - 1].data < buf[i].data);
+        auto const bts = uuid7pp::extract_timestamp_fast(buf[i]);
+        CHECK(bts >= future_ms);
+    }
+}
+
+TEST_CASE("generator::generate_batch uses counter 0x0FFF and continues without skipping", "[perf][batch][saturation]") {
+  uuid7pp::generator::reset();
+    alignas(16) static uuid7pp::uuid buf[0x1000 + 1];
+    auto const k = uuid7pp::generator::generate_batch(buf, 0x1000 + 1);
+    REQUIRE(k == 0x1000 + 1);
+
+    auto const counter = [](uuid7pp::uuid const& u) -> uint16_t {
+        return static_cast<uint16_t>(((u.data[6] & 0x0F) << 8) | u.data[7]);
+    };
+    CHECK(counter(buf[0]) == 0);
+    CHECK(counter(buf[0x0FFF]) == 0x0FFF);
+    CHECK(uuid7pp::extract_timestamp_fast(buf[0x0FFF]) == uuid7pp::extract_timestamp_fast(buf[0]));
+    CHECK(counter(buf[0x1000]) == 0);
+    CHECK(uuid7pp::extract_timestamp_fast(buf[0x1000]) == uuid7pp::extract_timestamp_fast(buf[0]) + 1);
+
+    // batch 直後の generate_at は最後に使ったカウンタの次から継続する (スキップしない)
+    auto const u_next = uuid7pp::generator::generate_at(uuid7pp::extract_timestamp_fast(buf[0x1000]));
+    CHECK(counter(u_next) == 1);
+    CHECK(uuid7pp::extract_timestamp_fast(u_next) == uuid7pp::extract_timestamp_fast(buf[0x1000]));
+}
+
+TEST_CASE("from_chars rejects non-hex characters", "[uuid][parse]") {
+    auto const expect_invalid = [](std::string_view s) {
+        CHECK_FALSE(uuid7pp::from_chars(s).has_value());
+    };
+
+    expect_invalid("------------------------------------");
+    expect_invalid("@@@@@@@@-@@@@-@@@@-@@@@-@@@@@@@@@@@@");
+    expect_invalid("018e8c8a-ef80-7a00-bf9a-3f1f3a2c4d5g");
+    expect_invalid("018e8c8a-ef80-7a00-bf9a-3f1f3a2c4d5-");
+    expect_invalid("018e8c8a-ef80-7a00-bf9a-3f1f3a2c4d/e");
+    expect_invalid("018e8c8a-ef80-7a00-bf9a-3f1f3a2c4d5:");
+    expect_invalid("018e8c8a-ef80-7a00-bf9a-3f1f3a2c4d5 ");
+    expect_invalid("018e8c8a-ef80-7a00-bf9a-3f1f3a2c4d5\x80");
+    expect_invalid("018e8c8aef807a00bf9a3f1f3a2c4d5-");
+    expect_invalid("018e8c8aef807a00bf9a3f1f3a2c4d5@");
+
+    auto const valid_hyphen = uuid7pp::from_chars("018E8C8A-EF80-7A00-BF9A-3F1F3A2C4D5E");
+    REQUIRE(valid_hyphen.has_value());
+    REQUIRE(valid_hyphen->data[0] == 0x01);
+    REQUIRE(valid_hyphen->data[15] == 0x5E);
+
+    auto const valid_plain = uuid7pp::from_chars("018e8c8aef807a00bf9a3f1f3a2c4d5e");
+    REQUIRE(valid_plain.has_value());
+    CHECK(*valid_plain == *valid_hyphen);
+
+    for (int c = 0; c < 256; ++c) {
+        std::string s(32, '0');
+        s[0] = static_cast<char>(c);
+        auto const expected = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        auto const parsed = uuid7pp::from_chars(s);
+        CHECK(parsed.has_value() == expected);
+        if (parsed) {
+            auto const nibble = c <= '9' ? c - '0' : ((c | 0x20) - 'a' + 10);
+            CHECK(parsed->data[0] == static_cast<uint8_t>(nibble << 4));
+        }
     }
 }
 
