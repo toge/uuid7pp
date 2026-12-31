@@ -80,7 +80,7 @@ jobs:
 
       - name: Install wasi-sdk
         run: |
-          if [ ! -d /opt/wasi-sdk/bin/clang ]; then
+          if [ ! -x /opt/wasi-sdk/bin/clang ]; then
             curl -L https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
               -o /tmp/wasi-sdk.tar.gz
             mkdir -p /opt/wasi-sdk
@@ -154,7 +154,7 @@ jobs:
 
       - name: Install wasi-sdk
         run: |
-          if [ ! -d /opt/wasi-sdk/bin/clang ]; then
+          if [ ! -x /opt/wasi-sdk/bin/clang ]; then
             curl -L https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz \
               -o /tmp/wasi-sdk.tar.gz
             mkdir -p /opt/wasi-sdk
