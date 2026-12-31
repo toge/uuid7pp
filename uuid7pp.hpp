@@ -20,13 +20,9 @@
 #include <optional>
 
 #if !defined(UUID7PP_WASIP1)
+#include <atomic>
 #include <chrono>
 #include <random>
-#if defined(_WIN32)
-#include <process.h>
-#elif defined(__unix__) || defined(__APPLE__)
-#include <unistd.h>
-#endif
 #endif
 
 #ifdef __cpp_lib_format
@@ -122,7 +118,7 @@ struct state {
  * @param z 攪拌対象の値
  * @return 攪拌後の値
  */
-inline auto splitmix64_mix(uint64_t z) noexcept -> uint64_t {
+constexpr auto splitmix64_mix(uint64_t z) noexcept -> uint64_t {
   z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
   z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
   return z ^ (z >> 31);
@@ -131,8 +127,8 @@ inline auto splitmix64_mix(uint64_t z) noexcept -> uint64_t {
 /**
  * @brief 複数のエントロピー源を攪拌して1つのシード値にまとめる
  */
-inline auto mix_seed_sources(uint64_t const a, uint64_t const b, uint64_t const c,
-                             uint64_t const d, uint64_t const e, uint64_t const f) noexcept -> uint64_t {
+constexpr auto mix_seed_sources(uint64_t const a, uint64_t const b, uint64_t const c,
+                                uint64_t const d, uint64_t const e, uint64_t const f) noexcept -> uint64_t {
   auto h = splitmix64_mix(a ^ 0x9e3779b97f4a7c15ULL);
   h = splitmix64_mix(h ^ b);
   h = splitmix64_mix(h ^ c);
@@ -149,19 +145,14 @@ inline auto mix_seed_sources(uint64_t const a, uint64_t const b, uint64_t const 
  * @return 攪拌済みのシード値
  */
 inline auto fallback_seed(state const& st) noexcept -> uint64_t {
+  static std::atomic<std::uintptr_t> seq{0};
   auto const steady{static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
   auto const system{static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count())};
-  auto const high{static_cast<uint64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count())};
+  auto const counter{static_cast<uint64_t>(seq.fetch_add(1, std::memory_order_relaxed))};
   auto const state_addr{static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&st))};
   auto const stack_addr{static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&steady))};
-#if defined(_WIN32)
-  auto const pid{static_cast<uint64_t>(::_getpid())};
-#elif defined(__unix__) || defined(__APPLE__)
-  auto const pid{static_cast<uint64_t>(::getpid())};
-#else
-  auto const pid{uint64_t{0}};
-#endif
-  return mix_seed_sources(steady, system, high, state_addr, stack_addr, pid);
+  auto const seq_addr{static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(&seq))};
+  return mix_seed_sources(steady, system, counter, state_addr, stack_addr, seq_addr);
 }
 #endif
 
@@ -316,7 +307,7 @@ private:
    * @note wasip1 環境では std::random_device が利用できないため、
    *       固定シード (0) で初期化する。シード制御が必要な場合は seed() を呼ぶこと。
    *       ホスト環境で std::random_device が例外を送出した場合は、複数の時刻源・
-   *       プロセス/スレッド固有値・アドレスを splitmix64 で攪拌した
+   *       単調増加カウンタ・スレッド/アドレス固有値を splitmix64 で攪拌した
    *       フォールバックシードを生成し、noexcept を維持する。
    *       例外無効ビルドでは捕捉できないため、その場合は std::terminate となる。
    */

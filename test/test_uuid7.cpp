@@ -441,7 +441,11 @@ TEST_CASE("extract_timestamp_fast matches extract_timestamp", "[perf][timestamp]
 }
 
 TEST_CASE("detail::fallback_seed mixes all entropy sources", "[seed]") {
-    auto const base = uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 5, 6);
+    constexpr auto constexpr_base = uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 5, 6);
+    static_assert(constexpr_base == uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 5, 6));
+    static_assert(constexpr_base != uuid7pp::detail::mix_seed_sources(0, 2, 3, 4, 5, 6));
+
+    auto const base = constexpr_base;
     CHECK(base == uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 5, 6));
     CHECK(base != uuid7pp::detail::mix_seed_sources(0, 2, 3, 4, 5, 6));
     CHECK(base != uuid7pp::detail::mix_seed_sources(1, 0, 3, 4, 5, 6));
