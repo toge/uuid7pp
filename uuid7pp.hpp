@@ -129,7 +129,7 @@ static inline auto hex_to_nibble_simd(simde__m128i v, simde__m128i& is_valid) no
                        0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
     lo);
   auto const hi_bit = simde_mm_shuffle_epi8(
-    simde_mm_setr_epi8(0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, static_cast<char>(0x80),
+    simde_mm_setr_epi8(0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00,
                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
     hi);
   auto const zero = simde_mm_setzero_si128();
@@ -146,6 +146,9 @@ static inline auto hex_to_nibble_simd(simde__m128i v, simde__m128i& is_valid) no
  * @brief 64bit値をビッグエンディアンに変換する (バイト列のエンディアンを吸収)
  */
 static inline auto to_big_endian(uint64_t const v) noexcept -> uint64_t {
+  static_assert(std::endian::native == std::endian::little ||
+                std::endian::native == std::endian::big,
+                "Unsupported endianness");
   if constexpr (std::endian::native == std::endian::little) {
     return std::byteswap(v);
   } else {
@@ -399,12 +402,20 @@ public:
 
     // 単調増加を保つため、壁時計が過去に戻っても last_ms を巻き戻さない。
     next_index(st, ms);
-    for (std::size_t i = 0; i < n; ++i) {
-      out[i] = pack(st.last_ms, st.counter, st.rng.next());
-      if (i + 1 < n) {
-        next_index(st, st.last_ms);
+    auto last_ms{st.last_ms};
+    auto counter{st.counter};
+    out[0] = pack(last_ms, counter, st.rng.next());
+    for (std::size_t i = 1; i < n; ++i) {
+      if (counter < 0x0FFF) [[likely]] {
+        ++counter;
+      } else {
+        ++last_ms;
+        counter = 0;
       }
+      out[i] = pack(last_ms, counter, st.rng.next());
     }
+    st.last_ms = last_ms;
+    st.counter = counter;
     return n;
   }
 #endif
@@ -566,6 +577,9 @@ struct std::hash<uuid7pp::uuid> {
     std::memcpy(&h1, u.data.data(), sizeof(h1));
     std::memcpy(&h2, u.data.data() + 8, sizeof(h2));
     h1 ^= h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2);
+    if constexpr (sizeof(std::size_t) < sizeof(uint64_t)) {
+      h1 ^= (h1 >> 32);
+    }
     return static_cast<std::size_t>(h1);
   }
 };
