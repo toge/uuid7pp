@@ -352,10 +352,19 @@ TEST_CASE("generator::generate_at clamps out-of-range timestamps", "[uuid][time]
     CHECK(counter_of(u_max) == 0);
 }
 
-TEST_CASE("extract_timestamp saturates for 2262年以降のタイムスタンプ", "[perf][timestamp]") {
+TEST_CASE("extract_timestamp handles 2262年以降のタイムスタンプ", "[perf][timestamp]") {
     uuid7pp::generator::reset();
-    auto const u = uuid7pp::generator::generate_at(0xFFFF'FFFF'FFFFULL);
-    CHECK(uuid7pp::extract_timestamp(u) == std::chrono::system_clock::time_point::max());
+    constexpr uint64_t max_ts = 0xFFFF'FFFF'FFFFULL;
+    constexpr auto max_ms = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::duration::max()).count());
+    auto const u = uuid7pp::generator::generate_at(max_ts);
+    if (max_ts >= max_ms) {
+        CHECK(uuid7pp::extract_timestamp(u) == std::chrono::system_clock::time_point::max());
+    } else {
+        CHECK(uuid7pp::extract_timestamp(u) ==
+              std::chrono::system_clock::time_point{std::chrono::milliseconds{max_ts}});
+    }
 }
 
 TEST_CASE("generator::generate_batch saturation returns full count", "[perf][saturation]") {
