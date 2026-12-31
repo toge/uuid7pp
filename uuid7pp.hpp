@@ -186,7 +186,7 @@ static inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
     out[23] = '-';
     std::memcpy(out + 24, tmp + 20, 12);
   } else {
-    // ponytail: direct 2x storeu avoids tmp+memcpy YMM overhead (-5.3ns)
+    // 2 回の直接 storeu で tmp 経由の memcpy を避ける (YMM 経由より約 5.3ns 高速)
     simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(out), res1);
     simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(out + 16), res2);
   }
@@ -248,7 +248,7 @@ private:
    * @param seed_value 種値
    */
   static auto expand_seed(detail::state& st, uint64_t const seed_value) noexcept -> void {
-    // ponytail: splitmix64 expands to 4 words, saves ~182us vs 8x rd
+    // splitmix64 で 4 ワードに展開する (8 回の rd 呼び出しより約 182us 高速)
     auto splitmix = [s = seed_value]() mutable -> uint64_t {
       uint64_t z = (s += 0x9e3779b97f4a7c15ULL);
       z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
