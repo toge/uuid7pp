@@ -5,6 +5,9 @@
       "name": "catch2",
       "platform": "!wasm32"
     },
-    "boost-uuid"
+    {
+      "name": "boost-uuid",
+      "platform": "!wasm32"
+    }
   ]
 }
