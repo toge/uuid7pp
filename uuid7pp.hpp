@@ -387,7 +387,7 @@ public:
  * @param hyphen ハイフン ('-') を挿入するかどうか。デフォルトはtrue。
  * @param upper 16進数文字を大文字にするかどうか。デフォルトはfalse。
  */
-static inline auto to_chars(uuid const& u, char* out, bool const hyphen = true, bool const upper = false) noexcept -> void {
+inline auto to_chars(uuid const& u, char* out, bool const hyphen = true, bool const upper = false) noexcept -> void {
   if (upper) {
     if (hyphen) detail::to_chars_impl<true, true>(u, out);
     else        detail::to_chars_impl<true, false>(u, out);
@@ -446,7 +446,8 @@ inline auto to_chars_plain_upper(uuid const& u, char* out) noexcept -> void {
  * @param s パース対象の文字列
  * @return パース成功時はUUID、失敗時(形式不正や無効な文字)はstd::nullopt
  */
-static inline auto from_chars(std::string_view s) noexcept -> std::optional<uuid> {
+[[nodiscard]]
+inline auto from_chars(std::string_view s) noexcept -> std::optional<uuid> {
   if (s.length() == 36) return detail::from_chars_impl<true>(s);
   if (s.length() == 32) return detail::from_chars_impl<false>(s);
   return std::nullopt;
@@ -495,7 +496,7 @@ inline auto extract_timestamp_fast(uuid const& u) noexcept -> uint64_t {
  * @return 復元されたタイムスタンプ (std::chrono::system_clock::time_point)
  */
 [[nodiscard]]
-static inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::system_clock::time_point {
+inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::system_clock::time_point {
   return std::chrono::system_clock::time_point{
     std::chrono::milliseconds{extract_timestamp_fast(u)}};
 }
@@ -508,6 +509,7 @@ static inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::sys
  * @param upper 大文字にするかどうか。デフォルトはfalse
  * @return 36文字または32文字のUUID文字列
  */
+[[nodiscard]]
 inline auto to_string(uuid const& u, bool const hyphen = true, bool const upper = false) -> std::string {
   std::string s(hyphen ? 36 : 32, '\0');
   to_chars(u, s.data(), hyphen, upper);
