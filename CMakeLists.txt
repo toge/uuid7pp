@@ -11,6 +11,8 @@ else()
   set(UUID7PP_WASI_TARGET OFF)
 endif()
 
+option(UUID7PP_INSTALL "Generate install target" ${PROJECT_IS_TOP_LEVEL})
+
 if(PROJECT_IS_TOP_LEVEL)
   option(UUID7PP_BUILD_TEST "Build tests" ON)
   option(UUID7PP_BUILD_SAMPLE "Build sample" ON)
@@ -24,11 +26,13 @@ if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_CXX_EXTENSIONS OFF)
 
   if(UUID7PP_WASI_TARGET)
-    set(CMAKE_CROSSCOMPILING_EMULATOR "wasmtime" CACHE FILEPATH "WASM runtime for tests" FORCE)
+    set(CMAKE_CROSSCOMPILING_EMULATOR "wasmtime" CACHE FILEPATH "WASM runtime for tests")
   endif()
 
   ## 開発用の警告・最適化フラグ (親プロジェクトには波及させない)
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  if(MSVC)
+    add_compile_options(/W4 /std:c++latest)
+  elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     add_compile_options(-Wall -Wextra -pedantic)
     if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
       add_compile_options(-O3)
@@ -42,8 +46,6 @@ if(PROJECT_IS_TOP_LEVEL)
       add_compile_options(-fno-link-libatomic)
       add_link_options(-fno-link-libatomic)
     endif()
-  elseif(MSVC)
-    add_compile_options(/W4 /std:c++latest)
   endif()
 
   ## LTO (Interprocedural Optimization)
@@ -82,33 +84,35 @@ if(PROJECT_IS_TOP_LEVEL AND UUID7PP_BUILD_SAMPLE AND NOT UUID7PP_WASI_TARGET)
     endif()
 endif()
 
-## Installation
-install(TARGETS uuid7pp EXPORT uuid7ppTargets)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/uuid7pp.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+if(UUID7PP_INSTALL)
+    ## Installation
+    install(TARGETS uuid7pp EXPORT uuid7ppTargets)
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/uuid7pp.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
-install(EXPORT uuid7ppTargets
-    FILE uuid7ppTargets.cmake
-    NAMESPACE uuid7pp::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/uuid7pp
-)
+    install(EXPORT uuid7ppTargets
+        FILE uuid7ppTargets.cmake
+        NAMESPACE uuid7pp::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/uuid7pp
+    )
 
-# Config file for find_package
-include(CMakePackageConfigHelpers)
-configure_package_config_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/uuid7ppConfig.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfig.cmake"
-    INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/uuid7pp"
-)
+    # Config file for find_package
+    include(CMakePackageConfigHelpers)
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/uuid7ppConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/uuid7pp"
+    )
 
-write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfigVersion.cmake"
-    VERSION ${PROJECT_VERSION}
-    COMPATIBILITY AnyNewerVersion
-)
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY AnyNewerVersion
+    )
 
-install(FILES
-    "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfig.cmake"
-    "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfigVersion.cmake"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Findsimde.cmake"
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/uuid7pp
-)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfigVersion.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Findsimde.cmake"
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/uuid7pp
+    )
+endif()
