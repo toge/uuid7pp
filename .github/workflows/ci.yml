@@ -106,9 +106,9 @@ jobs:
           path: |
             ~/vcpkg
             build/vcpkg_installed
-          key: ${{ runner.os }}-wasi-vcpkg-${{ hashFiles('vcpkg.json') }}
+          key: ${{ runner.os }}-wasip1-vcpkg-${{ hashFiles('vcpkg.json', 'triplets/wasm32-wasip1.cmake') }}
           restore-keys: |
-            ${{ runner.os }}-wasi-vcpkg-
+            ${{ runner.os }}-wasip1-vcpkg-
 
       - name: Install vcpkg
         run: |
@@ -179,9 +179,9 @@ jobs:
           path: |
             ~/vcpkg
             build/vcpkg_installed
-          key: ${{ runner.os }}-wasi-vcpkg-${{ hashFiles('vcpkg.json') }}
+          key: ${{ runner.os }}-wasip2-vcpkg-${{ hashFiles('vcpkg.json', 'triplets/wasm32-wasip2.cmake') }}
           restore-keys: |
-            ${{ runner.os }}-wasi-vcpkg-
+            ${{ runner.os }}-wasip2-vcpkg-
 
       - name: Install vcpkg
         run: |
