@@ -367,8 +367,8 @@ private:
       st.has_last = true;
     } else if (st.counter < 0x0FFF) [[likely]] {
       st.counter++;
-    } else {
-      st.last_ms = (st.last_ms + 1) & max_ts_ms;
+    } else if (st.last_ms < max_ts_ms) {
+      st.last_ms = st.last_ms + 1;
       st.counter = 0;
     }
   }
@@ -398,10 +398,7 @@ public:
    * @return 生成されたUUID
    */
   static inline auto generate() noexcept -> uuid {
-    auto const now{std::chrono::system_clock::now()};
-    auto const ms{static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count())};
-    return generate_at(ms);
+    return generate_at(std::chrono::system_clock::now());
   }
 
   /**
@@ -444,8 +441,9 @@ public:
     if (!st.initialized) [[unlikely]] initialize(st);
 
     auto const now{std::chrono::system_clock::now()};
-    auto const ms{static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count())};
+    auto const raw_ms{
+        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()};
+    auto const ms{raw_ms > 0 ? static_cast<uint64_t>(raw_ms) : uint64_t{0}};
 
     // 単調増加を保つため、壁時計が過去に戻っても last_ms を巻き戻さない。
     next_index(st, ms);
@@ -455,8 +453,8 @@ public:
     for (std::size_t i = 1; i < n; ++i) {
       if (counter < 0x0FFF) [[likely]] {
         ++counter;
-      } else {
-        last_ms = (last_ms + 1) & 0xFFFF'FFFF'FFFFULL;
+      } else if (last_ms < 0xFFFF'FFFF'FFFFULL) {
+        ++last_ms;
         counter = 0;
       }
       out[i] = pack(last_ms, counter, st.rng.next());
@@ -592,7 +590,7 @@ inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::system_clo
     std::chrono::duration_cast<std::chrono::milliseconds>(
       std::chrono::system_clock::duration::max()).count())};
   auto const ms{extract_timestamp_fast(u)};
-  if (ms >= max_ms) {
+  if (ms > max_ms) {
     return std::chrono::system_clock::time_point::max();
   }
   return std::chrono::system_clock::time_point{
