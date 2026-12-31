@@ -88,41 +88,30 @@ find_package(uuid7pp REQUIRED)
 target_link_libraries(your_target PRIVATE uuid7pp::uuid7pp)
 ```
 
-## WASI Minimal 対応
+## WASI 対応
 
-UUID v7 の生成 (`generate_at(uint64_t)`)・文字列変換 (`to_chars`)・パース (`from_chars`) は wasip1 前提であれば WASI Minimal でも利用できます。OS 依存 API を無効化し例外送出を抑制することで `-fno-exceptions` でもビルドできます。
-本ライブラリの WASI 対応は `wasm32-wasip1` + `wasi-sdk` sysroot を想定（`wasm3` / `wasmedge` 等で実行可能）。`wasm32-unknown-unknown`（`__wasm__ && !__wasi__ && !__EMSCRIPTEN__`）では自動で有効になります。wasip1/wasip2 では WASI/hosted とみなすため自動では有効になりません。
+`wasm32-wasip1` / `wasm32-wasip2` ターゲットでは、`__wasm__ && __wasi__` を満たす場合にヘッダ内で `UUID7PP_WASIP1` を自動定義し、OS 依存 API を無効化します。手動で有効化するためのコンパイラフラグや CMake オプションはありません。WASI 向けビルドでも `-fno-exceptions` でビルドできます。
 
-### 有効化方法
+### WASI 環境での生成
 
-| 方法             | 手順                                                                                  |
-| ---------------- | ------------------------------------------------------------------------------------- |
-| コンパイラフラグ | `-DUUID7PP_WASI_MINIMAL` を付与                                                       |
-| CMake            | `-DENABLE_WASI_MINIMAL=ON`（WASI Minimal サブセットでビルド・検証）                   |
-| wasi-sdk         | `triplets/wasm32-wasip1.cmake` + `wasi-sdk-p1.cmake` を chainload（frozenchars 同様） |
-
-`wasm32-wasip1` / `wasm32-emscripten` は WASI/hosted とみなすため自動では有効にならず、WASI 上で WASI Minimal サブセットを検証したい場合は明示的に `-DUUID7PP_WASI_MINIMAL` を付与してください。
-
-### WASI Minimal モードでの必須手順
-
-乱数源 (`std::random_device`) と壁時計 (`std::chrono::system_clock`) は利用できないため、生成前に `seed()` による明示的なシード設定が必須です。
+乱数源 (`std::random_device`) と壁時計 (`std::chrono::system_clock`) は利用できないため、`generate()` / `generate_batch()` と `time_point` 版 API は無効化されます。`generate_at(uint64_t)` を使う場合は、`seed()` で環境の乱数源から明示的にシードすることを推奨します。
 
 ```cpp
 uuid7pp::generator::seed(hardware_rng());  // 環境の乱数源でシードする
 auto id = uuid7pp::generator::generate_at(unix_time_ms());
 ```
 
-未シードのまま `generate_at` を呼ぶと `std::abort()` で停止します。
+未シードのまま `generate_at` を呼ぶと固定シード `0` で初期化されます。複数プロセスで一意性が必要な場合は必ず `seed()` を呼んでください。
 
 ### 無効化される機能
 
-| 機能                                                        | hosted               | WASI Minimal                  | 代替                                               |
+| 機能                                                        | hosted               | WASI                          | 代替                                               |
 | ----------------------------------------------------------- | -------------------- | ----------------------------- | -------------------------------------------------- |
 | `generate()` / `generate_batch()`                           | 壁時計で生成         | 無効                          | `seed()` + `generate_at(uint64_t)`                 |
 | `generate_at(time_point)` / `extract_timestamp(time_point)` | `std::chrono` 変換   | 無効                          | `generate_at(uint64_t)` / `extract_timestamp_fast` |
-| `to_string()` / `std::formatter` 特殊化                     | `std::string` を返す | 有効（wasip1 はヒープ利用可） | 必要なら `to_chars()` でも可                       |
+| `to_string()` / `std::formatter` 特殊化                     | `std::string` を返す | 有効（WASI はヒープ利用可）   | 必要なら `to_chars()` でも可                       |
 
-wasip1 前提のため例外送出は行わず (`std::abort()` で代替)、`-fno-exceptions` でビルドできます。
+WASI 環境では例外送出は行わず、`-fno-exceptions` でビルドできます。
 
 ### vcpkg + cmake で wasm32-wasip1 をビルドする
 
@@ -131,15 +120,14 @@ cmake -B build -S . -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake \
   -DVCPKG_TARGET_TRIPLET=wasm32-wasip1 \
   -DVCPKG_OVERLAY_TRIPLETS=$PWD/triplets \
-  -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=/opt/wasi-sdk/share/cmake/wasi-sdk-p1.cmake \
-  -DENABLE_WASI_MINIMAL=ON
+  -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=/opt/wasi-sdk/share/cmake/wasi-sdk-p1.cmake
 cmake --build build
-file build/test/smoke_wasi_minimal # WebAssembly
+file build/test/smoke_no_exceptions # WebAssembly
 ```
 
-`--overlay-triplets` を使わず `$VCPKG_ROOT/triplets/community/wasm32-wasip1.cmake` に置いても同様です。
+`--overlay-triplets` を使わず `$VCPKG_ROOT/triplets/community/wasm32-wasip1.cmake` に置いても同様です。wasm32-wasip2 の場合は `wasm32-wasip2` と `wasi-sdk-p2.cmake` に置き換えてください。
 
-CI の `linux-wasi-minimal` ジョブは `wasi-sdk` の `wasm32-wasip1` で `ENABLE_WASI_MINIMAL=ON` の wasm 生成を、`smoke_wasi_minimal` は hosted で `-fno-exceptions` ビルドを検証しています。
+CI の `linux-wasip1` / `linux-wasip2` ジョブは `wasi-sdk` の各ターゲットで `smoke_no_exceptions` の wasm 生成と wasmtime 実行を検証し、hosted でも `-fno-exceptions` ビルドを検証しています。
 
 ## ライセンス
 
