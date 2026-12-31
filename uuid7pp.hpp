@@ -118,7 +118,7 @@ struct state {
  * @param is_valid 各文字が16進数文字かどうかを表すマスクの出力先
  * @return 16個の数値(ニブル)を含むレジスタ。無効な文字に対応する値は不定。
  */
-static inline auto hex_to_nibble_simd(simde__m128i v, simde__m128i& is_valid) noexcept -> simde__m128i {
+inline auto hex_to_nibble_simd(simde__m128i v, simde__m128i& is_valid) noexcept -> simde__m128i {
   auto const mask0f = simde_mm_set1_epi8(0x0F);
   auto const lo = simde_mm_and_si128(v, mask0f);
   auto const hi = simde_mm_and_si128(simde_mm_srli_epi16(v, 4), mask0f);
@@ -145,7 +145,7 @@ static inline auto hex_to_nibble_simd(simde__m128i v, simde__m128i& is_valid) no
 /**
  * @brief 64bit値をビッグエンディアンに変換する (バイト列のエンディアンを吸収)
  */
-static inline auto to_big_endian(uint64_t const v) noexcept -> uint64_t {
+inline auto to_big_endian(uint64_t const v) noexcept -> uint64_t {
   static_assert(std::endian::native == std::endian::little ||
                 std::endian::native == std::endian::big,
                 "Unsupported endianness");
@@ -157,7 +157,7 @@ static inline auto to_big_endian(uint64_t const v) noexcept -> uint64_t {
 }
 
 template <bool Upper, bool Hyphen>
-static inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
+inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
   auto const in{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(u.data.data()))};
   auto const mask{simde_mm_set1_epi8(0x0F)};
 
@@ -192,7 +192,7 @@ static inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
   }
 }
 template <bool ExpectHyphen>
-static inline auto from_chars_impl(std::string_view s) noexcept -> std::optional<uuid> {
+inline auto from_chars_impl(std::string_view s) noexcept -> std::optional<uuid> {
     alignas(16) char clean[32];
     char const* hex = s.data();
     if constexpr (ExpectHyphen) {
@@ -431,7 +431,7 @@ public:
  * @param hyphen ハイフン ('-') を挿入するかどうか。デフォルトはtrue。
  * @param upper 16進数文字を大文字にするかどうか。デフォルトはfalse。
  */
-static inline auto to_chars(uuid const& u, char* out, bool const hyphen = true, bool const upper = false) noexcept -> void {
+inline auto to_chars(uuid const& u, char* out, bool const hyphen = true, bool const upper = false) noexcept -> void {
   if (upper) {
     if (hyphen) detail::to_chars_impl<true, true>(u, out);
     else        detail::to_chars_impl<true, false>(u, out);
@@ -490,7 +490,8 @@ inline auto to_chars_plain_upper(uuid const& u, char* out) noexcept -> void {
  * @param s パース対象の文字列
  * @return パース成功時はUUID、失敗時(形式不正や無効な文字)はstd::nullopt
  */
-static inline auto from_chars(std::string_view s) noexcept -> std::optional<uuid> {
+[[nodiscard]]
+inline auto from_chars(std::string_view s) noexcept -> std::optional<uuid> {
   if (s.length() == 36) return detail::from_chars_impl<true>(s);
   if (s.length() == 32) return detail::from_chars_impl<false>(s);
   return std::nullopt;
@@ -539,7 +540,7 @@ inline auto extract_timestamp_fast(uuid const& u) noexcept -> uint64_t {
  * @return 復元されたタイムスタンプ (std::chrono::system_clock::time_point)
  */
 [[nodiscard]]
-static inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::system_clock::time_point {
+inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::system_clock::time_point {
   return std::chrono::system_clock::time_point{
     std::chrono::milliseconds{extract_timestamp_fast(u)}};
 }
@@ -552,6 +553,7 @@ static inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::sys
  * @param upper 大文字にするかどうか。デフォルトはfalse
  * @return 36文字または32文字のUUID文字列
  */
+[[nodiscard]]
 inline auto to_string(uuid const& u, bool const hyphen = true, bool const upper = false) -> std::string {
   std::string s(hyphen ? 36 : 32, '\0');
   to_chars(u, s.data(), hyphen, upper);
