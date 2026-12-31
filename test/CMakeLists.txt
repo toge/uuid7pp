@@ -6,7 +6,7 @@ target_compile_features(smoke_no_exceptions PRIVATE cxx_std_23)
 target_compile_options(smoke_no_exceptions PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>)
 add_test(NAME smoke_no_exceptions COMMAND smoke_no_exceptions)
 
-if(UUID7PP_WASIP1_TARGET)
+if(UUID7PP_WASI_TARGET)
   # wasip1 ターゲットでは Catch2 を使わず smoke test のみで動作確認
   return()
 endif()
