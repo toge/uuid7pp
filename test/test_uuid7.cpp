@@ -440,6 +440,20 @@ TEST_CASE("extract_timestamp_fast matches extract_timestamp", "[perf][timestamp]
     CHECK(uuid7pp::extract_timestamp_fast(*known) == 1645557742000ULL);
 }
 
+TEST_CASE("detail::fallback_seed mixes all entropy sources", "[seed]") {
+    auto const base = uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 5, 6);
+    CHECK(base == uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 5, 6));
+    CHECK(base != uuid7pp::detail::mix_seed_sources(0, 2, 3, 4, 5, 6));
+    CHECK(base != uuid7pp::detail::mix_seed_sources(1, 0, 3, 4, 5, 6));
+    CHECK(base != uuid7pp::detail::mix_seed_sources(1, 2, 0, 4, 5, 6));
+    CHECK(base != uuid7pp::detail::mix_seed_sources(1, 2, 3, 0, 5, 6));
+    CHECK(base != uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 0, 6));
+    CHECK(base != uuid7pp::detail::mix_seed_sources(1, 2, 3, 4, 5, 0));
+
+    uuid7pp::detail::state st{};
+    CHECK(uuid7pp::detail::fallback_seed(st) != 0);
+}
+
 TEST_CASE("unsafe to_chars_upper / to_chars_plain variants", "[perf][unsafe]") {
   uuid7pp::generator::reset();
     auto const u = uuid7pp::from_chars("017f22e2-79b0-7cc3-98c4-dc0c0c07398f").value();
