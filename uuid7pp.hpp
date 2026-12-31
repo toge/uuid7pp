@@ -9,6 +9,7 @@
 #  define UUID7PP_WASIP1 1
 #endif
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <compare>
@@ -18,6 +19,7 @@
 #include <string_view>
 #include <cstring>
 #include <optional>
+#include <version>
 
 #if !defined(UUID7PP_WASIP1)
 #include <atomic>
@@ -82,10 +84,14 @@ struct alignas(16) [[nodiscard]] uuid {
    * @param other 比較対象のUUID
    * @return 一致する場合true (SIMDにより128ビットを一気に比較)
    */
-  auto operator==(uuid const& other) const noexcept -> bool {
-    auto const v1{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(data.data()))};
-    auto const v2{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(other.data.data()))};
-    return simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(v1, v2)) == 0xFFFF;
+  constexpr auto operator==(uuid const& other) const noexcept -> bool {
+    if consteval {
+      return data == other.data;
+    } else {
+      auto const v1{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(data.data()))};
+      auto const v2{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(other.data.data()))};
+      return simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(v1, v2)) == 0xFFFF;
+    }
   }
 
   /**
@@ -95,7 +101,7 @@ struct alignas(16) [[nodiscard]] uuid {
    * @note UUID v7 は最上位バイトから順にタイムスタンプ、バージョン、カウンタ、エントロピーが格納されているため、
    *       辞書順比較はそのまま時系列順の比較となります。
    */
-  auto operator<=>(uuid const& other) const noexcept -> std::strong_ordering {
+  constexpr auto operator<=>(uuid const& other) const noexcept -> std::strong_ordering {
     return data <=> other.data;
   }
 };
@@ -111,6 +117,7 @@ struct state {
   uint64_t last_ms{0}; /**< 最後にUUIDを生成したミリ秒タイムスタンプ */
   uint16_t counter{0}; /**< 同一ミリ秒内での単調増加カウンタ */
   bool initialized{false}; /**< 初期化済みフラグ */
+  bool has_last{false}; /**< 1回以上生成済みか */
 };
 
 /**
@@ -242,14 +249,11 @@ inline auto from_chars_impl(std::string_view s) noexcept -> std::optional<uuid> 
     if constexpr (ExpectHyphen) {
         if (s.length() != 36) return std::nullopt;
         if (s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-') [[unlikely]] return std::nullopt;
-        auto const copy_hex = [&](int src_off, int dst_off, int len) {
-            for(int i=0; i<len; ++i) clean[dst_off + i] = s[src_off + i];
-        };
-        copy_hex(0, 0, 8);
-        copy_hex(9, 8, 4);
-        copy_hex(14, 12, 4);
-        copy_hex(19, 16, 4);
-        copy_hex(24, 20, 12);
+        std::memcpy(clean,      s.data(),      8);
+        std::memcpy(clean + 8,  s.data() + 9,  4);
+        std::memcpy(clean + 12, s.data() + 14, 4);
+        std::memcpy(clean + 16, s.data() + 19, 4);
+        std::memcpy(clean + 20, s.data() + 24, 12);
         hex = clean;
     } else {
         if (s.length() != 32) return std::nullopt;
@@ -262,14 +266,13 @@ inline auto from_chars_impl(std::string_view s) noexcept -> std::optional<uuid> 
     auto const n2{hex_to_nibble_simd(v2, valid2)};
     if (simde_mm_movemask_epi8(simde_mm_and_si128(valid1, valid2)) != 0xFFFF) [[unlikely]] return std::nullopt;
 
-    alignas(16) uint8_t nibbles[32];
-    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(nibbles), n1);
-    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(nibbles + 16), n2);
-
+    auto const mult{simde_mm_setr_epi8(16, 1, 16, 1, 16, 1, 16, 1,
+                                       16, 1, 16, 1, 16, 1, 16, 1)};
+    auto const p1{simde_mm_maddubs_epi16(n1, mult)};
+    auto const p2{simde_mm_maddubs_epi16(n2, mult)};
+    auto const packed{simde_mm_packus_epi16(p1, p2)};
     uuid res;
-    for (int i = 0; i < 16; ++i) {
-        res.data[i] = static_cast<uint8_t>((nibbles[i * 2] << 4) | nibbles[i * 2 + 1]);
-    }
+    simde_mm_store_si128(reinterpret_cast<simde__m128i*>(res.data.data()), packed);
     return res;
 }
 } // namespace detail
@@ -316,7 +319,7 @@ private:
     expand_seed(st, 0);
 #else
     auto seed_value = uint64_t{0};
-#if defined(__cpp_exceptions)
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
     try {
       auto rd{std::random_device{}};
       seed_value = (static_cast<uint64_t>(rd()) << 32) | rd();
@@ -356,12 +359,15 @@ private:
    * @param ms 要求されたミリ秒タイムスタンプ
    */
   static inline auto next_index(detail::state& st, uint64_t const ms) noexcept -> void {
-    if (ms > st.last_ms) [[likely]] {
-      st.last_ms = ms;
+    constexpr uint64_t max_ts_ms{0xFFFF'FFFF'FFFFULL};
+    auto const clamped_ms{ms > max_ts_ms ? max_ts_ms : ms};
+    if (!st.has_last || clamped_ms > st.last_ms) [[likely]] {
+      st.last_ms = clamped_ms;
       st.counter = 0;
+      st.has_last = true;
     } else if (st.counter < 0x0FFF) [[likely]] {
       st.counter++;
-    } else {
+    } else if (st.last_ms < max_ts_ms) {
       st.last_ms = st.last_ms + 1;
       st.counter = 0;
     }
@@ -392,10 +398,7 @@ public:
    * @return 生成されたUUID
    */
   static inline auto generate() noexcept -> uuid {
-    auto const now{std::chrono::system_clock::now()};
-    auto const ms{static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count())};
-    return generate_at(ms);
+    return generate_at(std::chrono::system_clock::now());
   }
 
   /**
@@ -404,9 +407,9 @@ public:
    * @return 生成されたUUID
    */
   static inline auto generate_at(std::chrono::system_clock::time_point const tp) noexcept -> uuid {
-    auto const ms{static_cast<uint64_t>(
-      std::chrono::duration_cast<std::chrono::milliseconds>(tp.time_since_epoch()).count())};
-    return generate_at(ms);
+    auto const raw_ms{
+      std::chrono::duration_cast<std::chrono::milliseconds>(tp.time_since_epoch()).count()};
+    return generate_at(raw_ms > 0 ? static_cast<uint64_t>(raw_ms) : uint64_t{0});
   }
 #endif
 
@@ -438,8 +441,9 @@ public:
     if (!st.initialized) [[unlikely]] initialize(st);
 
     auto const now{std::chrono::system_clock::now()};
-    auto const ms{static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count())};
+    auto const raw_ms{
+        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()};
+    auto const ms{raw_ms > 0 ? static_cast<uint64_t>(raw_ms) : uint64_t{0}};
 
     // 単調増加を保つため、壁時計が過去に戻っても last_ms を巻き戻さない。
     next_index(st, ms);
@@ -449,7 +453,7 @@ public:
     for (std::size_t i = 1; i < n; ++i) {
       if (counter < 0x0FFF) [[likely]] {
         ++counter;
-      } else {
+      } else if (last_ms < 0xFFFF'FFFF'FFFFULL) {
         ++last_ms;
         counter = 0;
       }
@@ -582,8 +586,15 @@ inline auto extract_timestamp_fast(uuid const& u) noexcept -> uint64_t {
  */
 [[nodiscard]]
 inline auto extract_timestamp(uuid const& u) noexcept -> std::chrono::system_clock::time_point {
+  constexpr auto max_ms{static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::duration::max()).count())};
+  auto const ms{extract_timestamp_fast(u)};
+  if (ms > max_ms) {
+    return std::chrono::system_clock::time_point::max();
+  }
   return std::chrono::system_clock::time_point{
-    std::chrono::milliseconds{extract_timestamp_fast(u)}};
+    std::chrono::milliseconds{ms}};
 }
 #endif
 
@@ -666,12 +677,13 @@ struct std::formatter<uuid7pp::uuid> {
   /**
    * @brief UUIDを指定された書式で出力する
    */
-  auto format(uuid7pp::uuid const& u, std::format_context& ctx) const {
+  template <typename FormatContext>
+  auto format(uuid7pp::uuid const& u, FormatContext& ctx) const {
     char buf[36];
     bool const hyphen = (format_type == 'x' || format_type == 'X');
     bool const upper  = (format_type == 'X' || format_type == 'N');
     uuid7pp::to_chars(u, buf, hyphen, upper);
-    return std::format_to(ctx.out(), "{}", std::string_view(buf, hyphen ? 36 : 32));
+    return std::copy_n(buf, hyphen ? 36 : 32, ctx.out());
   }
 };
 

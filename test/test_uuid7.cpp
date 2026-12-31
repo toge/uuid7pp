@@ -2,6 +2,7 @@
 #include <map>
 #include <vector>
 #include <algorithm>
+#include <iterator>
 #include <random>
 #include <unordered_set>
 #include <regex>
@@ -91,6 +92,10 @@ TEST_CASE("UUID v7 Generation", "[uuid]") {
         constexpr uuid7pp::uuid const c_nil{.data = {0}};
         static_assert(uuid7pp::get_version(c_nil) == 0);
         static_assert(uuid7pp::is_v7(c_nil) == false);
+        static_assert(c_u == c_u);
+        static_assert(c_u != c_nil);
+        static_assert((c_u <=> c_nil) == std::strong_ordering::greater);
+        static_assert((c_nil <=> c_u) == std::strong_ordering::less);
     }
 }
 
@@ -130,6 +135,9 @@ TEST_CASE("UUID Conversion and Formatting", "[uuid]") {
         CHECK(std::format("{:X}", u) == uuid7pp::to_string(u, true, true));
         CHECK(std::format("{:n}", u) == uuid7pp::to_string(u, false, false));
         CHECK(std::format("{:N}", u) == uuid7pp::to_string(u, false, true));
+        std::string out;
+        std::format_to(std::back_inserter(out), "{:X}", u);
+        CHECK(out == uuid7pp::to_string(u, true, true));
     }
 
     SECTION("Invalid UUID format specifiers") {
@@ -315,10 +323,55 @@ TEST_CASE("generator::generate counter saturation advances timestamp", "[perf][s
     }
     // counter が 0x0FFF で飽和したら last_ms が +1 進むため、
     // 最後の UUID のタイムスタンプは ms より大きくなる
-    auto const ts = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(
-            uuid7pp::extract_timestamp(last).time_since_epoch()).count());
+    auto const ts = uuid7pp::extract_timestamp_fast(last);
     CHECK(ts > ms);
+}
+
+TEST_CASE("generator::generate_at clamps out-of-range timestamps", "[uuid][time]") {
+    auto const counter_of = [](uuid7pp::uuid const& u) -> uint16_t {
+        return static_cast<uint16_t>(((u.data[6] & 0x0F) << 8) | u.data[7]);
+    };
+
+    uuid7pp::generator::reset();
+    auto const u_zero = uuid7pp::generator::generate_at(uint64_t{0});
+    CHECK(uuid7pp::extract_timestamp_fast(u_zero) == 0);
+    CHECK(counter_of(u_zero) == 0);
+    auto const u_zero2 = uuid7pp::generator::generate_at(uint64_t{0});
+    CHECK(counter_of(u_zero2) == 1);
+
+    uuid7pp::generator::reset();
+    auto const neg_tp = std::chrono::system_clock::time_point{std::chrono::milliseconds{-1000}};
+    auto const u_neg = uuid7pp::generator::generate_at(neg_tp);
+    CHECK(uuid7pp::extract_timestamp_fast(u_neg) == 0);
+    CHECK(counter_of(u_neg) == 0);
+
+    uuid7pp::generator::reset();
+    constexpr uint64_t max_ts = 0xFFFF'FFFF'FFFFULL;
+    auto const u_max = uuid7pp::generator::generate_at(max_ts + 100);
+    CHECK(uuid7pp::extract_timestamp_fast(u_max) == max_ts);
+    CHECK(counter_of(u_max) == 0);
+
+    uuid7pp::uuid last;
+    for (int i = 0; i < 0x1000; ++i) {
+        last = uuid7pp::generator::generate_at(max_ts + 100);
+    }
+    CHECK(uuid7pp::extract_timestamp_fast(last) == max_ts);
+    CHECK(counter_of(last) == 0x0FFF);
+}
+
+TEST_CASE("extract_timestamp handles 2262年以降のタイムスタンプ", "[perf][timestamp]") {
+    uuid7pp::generator::reset();
+    constexpr uint64_t max_ts = 0xFFFF'FFFF'FFFFULL;
+    constexpr auto max_ms = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::duration::max()).count());
+    auto const u = uuid7pp::generator::generate_at(max_ts);
+    if (max_ts > max_ms) {
+        CHECK(uuid7pp::extract_timestamp(u) == std::chrono::system_clock::time_point::max());
+    } else {
+        CHECK(uuid7pp::extract_timestamp(u) ==
+              std::chrono::system_clock::time_point{std::chrono::milliseconds{max_ts}});
+    }
 }
 
 TEST_CASE("generator::generate_batch saturation returns full count", "[perf][saturation]") {
