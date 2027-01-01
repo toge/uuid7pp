@@ -47,6 +47,16 @@ int main() {
   assert(s.size() == 36);
   assert(from_chars(s)->data == u3.data);
 
+  auto const su = to_string(u3, true, true);
+  assert(su.size() == 36);
+  assert(from_chars(su)->data == u3.data);
+  char buf32u[32];
+  to_chars_plain_upper(u3, buf32u);
+  assert(from_chars(std::string_view{buf32u, 32})->data == u3.data);
+  assert(!from_chars("018e8c8a-ef80-7a00-bf9a-3f1f3a2c4d5g").has_value());
+  assert(!from_chars("018e8c8aef807a00bf9a3f1f3a2c4d5@").has_value());
+  assert(!from_chars("018e8c8aef807a00bf9a3f1f3a2c4d5\x80").has_value());
+
 #ifdef __cpp_lib_format
   auto const fmt = std::format("{}", u3);
   assert(fmt.size() == 36);

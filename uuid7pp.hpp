@@ -229,7 +229,7 @@ inline auto hex_to_nibble_simd(uint8x16_t v, uint8x16_t& is_valid) noexcept -> u
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   auto const mask0f = vdupq_n_u8(0x0F);
   auto const lo = vandq_u8(v, mask0f);
-  auto const hi = vandq_u8(vshrq_n_u8(v, 4), mask0f);
+  auto const hi = vshrq_n_u8(v, 4);
   auto const allowed_hi = vqtbl1q_u8(vld1q_u8(kAllowedHi), lo);
   auto const hi_bit = vqtbl1q_u8(vld1q_u8(kHiBit), hi);
   is_valid = vcgtq_u8(vandq_u8(allowed_hi, hi_bit), vdupq_n_u8(0));
@@ -249,7 +249,7 @@ inline auto hex_to_nibble_simd(v128_t v, v128_t& is_valid) noexcept -> v128_t {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   auto const mask0f = wasm_i8x16_splat(0x0F);
   auto const lo = wasm_v128_and(v, mask0f);
-  auto const hi = wasm_v128_and(wasm_u8x16_shr(v, 4), mask0f);
+  auto const hi = wasm_u8x16_shr(v, 4);
   auto const allowed_hi = wasm_i8x16_swizzle(wasm_v128_load(kAllowedHi), lo);
   auto const hi_bit = wasm_i8x16_swizzle(wasm_v128_load(kHiBit), hi);
   is_valid = wasm_u8x16_gt(wasm_v128_and(allowed_hi, hi_bit), wasm_i8x16_splat(0));
@@ -316,7 +316,7 @@ inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
   uint8x16_t const mask{vdupq_n_u8(0x0F)};
   uint8x16_t const table{vld1q_u8(reinterpret_cast<uint8_t const*>(Upper ? kUpper : kLower))};
   auto const low{vandq_u8(in, mask)};
-  auto const high{vandq_u8(vshrq_n_u8(in, 4), mask)};
+  auto const high{vshrq_n_u8(in, 4)};
   auto const hex_low{vqtbl1q_u8(table, low)};
   auto const hex_high{vqtbl1q_u8(table, high)};
   auto const res1{vzip1q_u8(hex_high, hex_low)};
@@ -345,7 +345,7 @@ inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
   auto const mask{wasm_i8x16_splat(0x0F)};
   auto const table{wasm_v128_load(Upper ? kUpper : kLower)};
   auto const low{wasm_v128_and(in, mask)};
-  auto const high{wasm_v128_and(wasm_u8x16_shr(in, 4), mask)};
+  auto const high{wasm_u8x16_shr(in, 4)};
   auto const hex_low{wasm_i8x16_swizzle(table, low)};
   auto const hex_high{wasm_i8x16_swizzle(table, high)};
   auto const res1{wasm_i8x16_shuffle(hex_high, hex_low,
@@ -371,21 +371,15 @@ inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
   }
 #else
   if constexpr (Hyphen) {
-    char tmp[32];
+    char* p = out;
     for (int i = 0; i < 16; ++i) {
+      if (i == 4 || i == 6 || i == 8 || i == 10) {
+        *p++ = '-';
+      }
       auto const b{u.data[i]};
-      tmp[i * 2]     = hex_digit<Upper>(static_cast<uint8_t>(b >> 4));
-      tmp[i * 2 + 1] = hex_digit<Upper>(static_cast<uint8_t>(b & 0x0F));
+      *p++ = hex_digit<Upper>(static_cast<uint8_t>(b >> 4));
+      *p++ = hex_digit<Upper>(static_cast<uint8_t>(b & 0x0F));
     }
-    std::memcpy(out, tmp, 8);
-    out[8] = '-';
-    std::memcpy(out + 9, tmp + 8, 4);
-    out[13] = '-';
-    std::memcpy(out + 14, tmp + 12, 4);
-    out[18] = '-';
-    std::memcpy(out + 19, tmp + 16, 4);
-    out[23] = '-';
-    std::memcpy(out + 24, tmp + 20, 12);
   } else {
     for (int i = 0; i < 16; ++i) {
       auto const b{u.data[i]};
