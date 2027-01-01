@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.25)
 project(uuid7pp VERSION 0.1.0 LANGUAGES CXX)
 
 include(GNUInstallDirs)
-list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 # WASI (wasip1/wasip2) ターゲット判定 (CMAKE_SYSTEM_PROCESSOR + __wasi__ で検出)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "wasm32" AND CMAKE_SYSTEM_NAME STREQUAL "WASI")
@@ -56,9 +55,6 @@ if(PROJECT_IS_TOP_LEVEL)
   endif()
 endif()
 
-## Dependencies
-find_package(simde REQUIRED)
-
 ## Library Definition (Header-only)
 add_library(uuid7pp INTERFACE)
 add_library(uuid7pp::uuid7pp ALIAS uuid7pp)
@@ -66,7 +62,6 @@ target_include_directories(uuid7pp INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_link_libraries(uuid7pp INTERFACE simde::simde)
 target_compile_features(uuid7pp INTERFACE cxx_std_23)
 
 ## Testing
@@ -112,7 +107,6 @@ if(UUID7PP_INSTALL)
     install(FILES
         "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfig.cmake"
         "${CMAKE_CURRENT_BINARY_DIR}/uuid7ppConfigVersion.cmake"
-        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Findsimde.cmake"
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/uuid7pp
     )
 endif()
