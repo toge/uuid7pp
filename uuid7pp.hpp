@@ -316,18 +316,21 @@ inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
   auto const res1{_mm_unpacklo_epi8(hex_high, hex_low)};
   auto const res2{_mm_unpackhi_epi8(hex_high, hex_low)};
   if constexpr (Hyphen) {
-    alignas(16) char tmp[32];
-    _mm_storeu_si128(reinterpret_cast<__m128i*>(tmp), res1);
-    _mm_storeu_si128(reinterpret_cast<__m128i*>(tmp + 16), res2);
-    std::memcpy(out, tmp, 8);
-    out[8] = '-';
-    std::memcpy(out + 9, tmp + 8, 4);
-    out[13] = '-';
-    std::memcpy(out + 14, tmp + 12, 4);
-    out[18] = '-';
-    std::memcpy(out + 19, tmp + 16, 4);
-    out[23] = '-';
-    std::memcpy(out + 24, tmp + 20, 12);
+    // ハイフン位置 (8, 13, 18, 23) に 0 を差し込み、_mm_max_epu8 で '-' (0x2D) に置換する
+    auto const dash = _mm_set1_epi8('-');
+    auto const chunk1 = _mm_max_epu8(
+      _mm_shuffle_epi8(res1, _mm_setr_epi8(
+        0, 1, 2, 3, 4, 5, 6, 7, -1, 8, 9, 10, 11, -1, 12, 13)),
+      dash);
+    auto const chunk2 = _mm_max_epu8(
+      _mm_shuffle_epi8(
+        _mm_alignr_epi8(res2, res1, 14),
+        _mm_setr_epi8(0, 1, -1, 2, 3, 4, 5, -1, 6, 7, 8, 9, 10, 11, 12, 13)),
+      dash);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(out), chunk1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 16), chunk2);
+    auto const tail = _mm_cvtsi128_si32(_mm_srli_si128(res2, 12));
+    std::memcpy(out + 32, &tail, 4);
   } else {
     // 2 回の直接 storeu で tmp 経由の memcpy を避ける (YMM 経由より約 5.3ns 高速)
     _mm_storeu_si128(reinterpret_cast<__m128i*>(out), res1);
