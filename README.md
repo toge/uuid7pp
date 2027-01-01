@@ -81,6 +81,10 @@ uuid7pp::to_chars(id, buf, true, false); // ハイフンあり、小文字
 ### 依存関係
 - C++23 以上のコンパイラ（外部 SIMD ライブラリは不要です）
 
+### 単一ヘッダとしての利用 (Wandbox / Compiler Explorer)
+
+このライブラリは `uuid7pp.hpp` の1ファイルだけで完結しており、外部依存もありません。`uuid7pp.hpp` の全文をコピーして Wandbox や Compiler Explorer に貼り付けるか、`-I` で配置して `#include "uuid7pp.hpp"` で利用できます。追加の生成スクリプトや `single_include/` ディレクトリは不要です。
+
 ### CMake による組み込み
 ```cmake
 find_package(uuid7pp REQUIRED)
