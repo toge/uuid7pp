@@ -97,7 +97,7 @@ target_link_libraries(your_target PRIVATE uuid7pp::uuid7pp)
 
 ### WASI 環境での生成
 
-乱数源 (`std::random_device`) と壁時計 (`std::chrono::system_clock`) は利用できないため、`generate()` / `generate_batch()` と `time_point` 版 API は無効化されます。`generate_at(uint64_t)` を使う場合は、`seed()` で環境の乱数源から明示的にシードすることを推奨します。
+`std::random_device` と `std::chrono::system_clock` は利用できないため、`generate()` / `generate_batch()` と `time_point` 版 API は無効化されます。`generate_at(uint64_t)` を使う場合は、`seed()` で環境の乱数源から明示的にシードすることを推奨します。
 
 ```cpp
 uuid7pp::generator::seed(hardware_rng());  // 環境の乱数源でシードする
@@ -110,7 +110,7 @@ auto id = uuid7pp::generator::generate_at(unix_time_ms());
 
 | 機能                                                        | hosted               | WASI                          | 代替                                               |
 | ----------------------------------------------------------- | -------------------- | ----------------------------- | -------------------------------------------------- |
-| `generate()` / `generate_batch()`                           | 壁時計で生成         | 無効                          | `seed()` + `generate_at(uint64_t)`                 |
+| `generate()` / `generate_batch()`                           | `std::chrono::system_clock` で生成 | 無効                          | `seed()` + `generate_at(uint64_t)`                 |
 | `generate_at(time_point)` / `extract_timestamp(time_point)` | `std::chrono` 変換   | 無効                          | `generate_at(uint64_t)` / `extract_timestamp_fast` |
 | `to_string()` / `std::formatter` 特殊化                     | `std::string` を返す | 有効（WASI はヒープ利用可）   | 必要なら `to_chars()` でも可                       |
 
