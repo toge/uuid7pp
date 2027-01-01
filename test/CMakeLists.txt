@@ -6,6 +6,16 @@ target_compile_features(smoke_no_exceptions PRIVATE cxx_std_23)
 target_compile_options(smoke_no_exceptions PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>)
 add_test(NAME smoke_no_exceptions COMMAND smoke_no_exceptions)
 
+if(NOT UUID7PP_WASI_TARGET)
+  # SIMD 無効環境向けスカラーフォールバックの検証
+  add_executable(smoke_no_simd smoke_no_exceptions.cpp)
+  target_link_libraries(smoke_no_simd PRIVATE uuid7pp::uuid7pp)
+  target_compile_features(smoke_no_simd PRIVATE cxx_std_23)
+  target_compile_definitions(smoke_no_simd PRIVATE UUID7PP_NO_SIMD)
+  target_compile_options(smoke_no_simd PRIVATE $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-exceptions>)
+  add_test(NAME smoke_no_simd COMMAND smoke_no_simd)
+endif()
+
 if(UUID7PP_WASI_TARGET)
   # wasip1 ターゲットでは Catch2 を使わず smoke test のみで動作確認
   return()

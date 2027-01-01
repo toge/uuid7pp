@@ -31,17 +31,32 @@
 #include <format>
 #endif
 
-#if defined(UUID7PP_WASIP1) && !defined(SIMDE_FLOAT16_API)
-#define SIMDE_FLOAT16_API 1
+// SIMD バックエンドは自動選択する。UUID7PP_NO_SIMD を定義すると常にスカラー実装を使用する。
+// x86 SSSE3 / x86 SSE2 (比較のみ) / AArch64 NEON / WASM SIMD に対応し、それ以外はスカラー。
+#if defined(UUID7PP_NO_SIMD)
+#  define UUID7PP_SIMD_SCALAR 1
+#elif defined(__SSSE3__) || (defined(_MSC_VER) && (defined(__AVX__) || defined(__AVX2__)) && (defined(_M_X64) || defined(_M_IX86)))
+#  include <tmmintrin.h>
+#  define UUID7PP_SIMD_X86 1
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#  include <emmintrin.h>
+#  define UUID7PP_SIMD_X86_SSE2 1
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+#  include <arm_neon.h>
+#  define UUID7PP_SIMD_NEON 1
+#elif defined(__wasm_simd128__)
+#  include <wasm_simd128.h>
+#  define UUID7PP_SIMD_WASM 1
+#else
+#  define UUID7PP_SIMD_SCALAR 1
 #endif
-#include <simde/x86/ssse3.h>
-#include <simde/x86/sse4.1.h>
 
 /**
  * @namespace uuid7pp
  * @brief 高速なUUID v7生成・変換ライブラリ
  *
- * SIMD (SSSE3/SSE4.1) を活用し、RFC 9562 準拠の UUID v7 を高速に生成・変換します。
+ * SIMD (x86 SSSE3 / AArch64 NEON / WASM SIMD、非対応環境ではスカラー) を活用し、
+ * RFC 9562 準拠の UUID v7 を高速に生成・変換します。
  */
 namespace uuid7pp {
 
@@ -88,9 +103,21 @@ struct alignas(16) [[nodiscard]] uuid {
     if consteval {
       return data == other.data;
     } else {
-      auto const v1{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(data.data()))};
-      auto const v2{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(other.data.data()))};
-      return simde_mm_movemask_epi8(simde_mm_cmpeq_epi8(v1, v2)) == 0xFFFF;
+#if defined(UUID7PP_SIMD_X86) || defined(UUID7PP_SIMD_X86_SSE2)
+      auto const v1{_mm_load_si128(reinterpret_cast<__m128i const*>(data.data()))};
+      auto const v2{_mm_load_si128(reinterpret_cast<__m128i const*>(other.data.data()))};
+      return _mm_movemask_epi8(_mm_cmpeq_epi8(v1, v2)) == 0xFFFF;
+#elif defined(UUID7PP_SIMD_NEON)
+      auto const v1{vld1q_u8(data.data())};
+      auto const v2{vld1q_u8(other.data.data())};
+      return vminvq_u8(vceqq_u8(v1, v2)) == 0xFF;
+#elif defined(UUID7PP_SIMD_WASM)
+      auto const v1{wasm_v128_load(data.data())};
+      auto const v2{wasm_v128_load(other.data.data())};
+      return wasm_i8x16_bitmask(wasm_i8x16_eq(v1, v2)) == 0xFFFF;
+#else
+      return data == other.data;
+#endif
     }
   }
 
@@ -163,35 +190,73 @@ inline auto fallback_seed(state const& st) noexcept -> uint64_t {
 }
 #endif
 
+#if defined(UUID7PP_SIMD_X86)
 /**
  * @brief SIMD用：16進数文字(ASCII)を数値(0-15)に変換する
  * @param v 16個のASCII文字を含む128ビットレジスタ
  * @param is_valid 各文字が16進数文字かどうかを表すマスクの出力先
  * @return 16個の数値(ニブル)を含むレジスタ。無効な文字に対応する値は不定。
  */
-inline auto hex_to_nibble_simd(simde__m128i v, simde__m128i& is_valid) noexcept -> simde__m128i {
-  auto const mask0f = simde_mm_set1_epi8(0x0F);
-  auto const lo = simde_mm_and_si128(v, mask0f);
-  auto const hi = simde_mm_and_si128(simde_mm_srli_epi16(v, 4), mask0f);
+inline auto hex_to_nibble_simd(__m128i v, __m128i& is_valid) noexcept -> __m128i {
+  auto const mask0f = _mm_set1_epi8(0x0F);
+  auto const lo = _mm_and_si128(v, mask0f);
+  auto const hi = _mm_and_si128(_mm_srli_epi16(v, 4), mask0f);
 
   // 各下位ニブルで許可される上位ニブル (3: '0'-'9', 4/6: 'A'-'F'/'a'-'f') のビットマスク
-  auto const allowed_hi = simde_mm_shuffle_epi8(
-    simde_mm_setr_epi8(0x08, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58, 0x08,
-                       0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
-    lo);
-  auto const hi_bit = simde_mm_shuffle_epi8(
-    simde_mm_setr_epi8(0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00,
-                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
-    hi);
-  auto const zero = simde_mm_setzero_si128();
-  is_valid = simde_mm_cmpgt_epi8(simde_mm_and_si128(allowed_hi, hi_bit), zero);
-
-  auto const nibble_offset = simde_mm_shuffle_epi8(
-    simde_mm_setr_epi8(0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x09, 0x00,
-                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
-    hi);
-  return simde_mm_add_epi8(lo, nibble_offset);
+  auto const allowed_hi = _mm_shuffle_epi8(
+    _mm_setr_epi8(0x08, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58, 0x08,
+                  0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), lo);
+  auto const hi_bit = _mm_shuffle_epi8(
+    _mm_setr_epi8(0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00,
+                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), hi);
+  auto const zero = _mm_setzero_si128();
+  is_valid = _mm_cmpgt_epi8(_mm_and_si128(allowed_hi, hi_bit), zero);
+  auto const nibble_offset = _mm_shuffle_epi8(
+    _mm_setr_epi8(0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x09, 0x00,
+                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), hi);
+  return _mm_add_epi8(lo, nibble_offset);
 }
+#elif defined(UUID7PP_SIMD_NEON)
+inline auto hex_to_nibble_simd(uint8x16_t v, uint8x16_t& is_valid) noexcept -> uint8x16_t {
+  alignas(16) static constexpr uint8_t kAllowedHi[16] = {
+    0x08, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58, 0x08,
+    0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  alignas(16) static constexpr uint8_t kHiBit[16] = {
+    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  alignas(16) static constexpr uint8_t kOffset[16] = {
+    0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x09, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  auto const mask0f = vdupq_n_u8(0x0F);
+  auto const lo = vandq_u8(v, mask0f);
+  auto const hi = vandq_u8(vshrq_n_u8(v, 4), mask0f);
+  auto const allowed_hi = vqtbl1q_u8(vld1q_u8(kAllowedHi), lo);
+  auto const hi_bit = vqtbl1q_u8(vld1q_u8(kHiBit), hi);
+  is_valid = vcgtq_u8(vandq_u8(allowed_hi, hi_bit), vdupq_n_u8(0));
+  auto const nibble_offset = vqtbl1q_u8(vld1q_u8(kOffset), hi);
+  return vaddq_u8(lo, nibble_offset);
+}
+#elif defined(UUID7PP_SIMD_WASM)
+inline auto hex_to_nibble_simd(v128_t v, v128_t& is_valid) noexcept -> v128_t {
+  alignas(16) static constexpr uint8_t kAllowedHi[16] = {
+    0x08, 0x58, 0x58, 0x58, 0x58, 0x58, 0x58, 0x08,
+    0x08, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  alignas(16) static constexpr uint8_t kHiBit[16] = {
+    0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  alignas(16) static constexpr uint8_t kOffset[16] = {
+    0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x09, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  auto const mask0f = wasm_i8x16_splat(0x0F);
+  auto const lo = wasm_v128_and(v, mask0f);
+  auto const hi = wasm_v128_and(wasm_u8x16_shr(v, 4), mask0f);
+  auto const allowed_hi = wasm_i8x16_swizzle(wasm_v128_load(kAllowedHi), lo);
+  auto const hi_bit = wasm_i8x16_swizzle(wasm_v128_load(kHiBit), hi);
+  is_valid = wasm_u8x16_gt(wasm_v128_and(allowed_hi, hi_bit), wasm_i8x16_splat(0));
+  auto const nibble_offset = wasm_i8x16_swizzle(wasm_v128_load(kOffset), hi);
+  return wasm_i8x16_add(lo, nibble_offset);
+}
+#endif
 
 /**
  * @brief 64bit値をビッグエンディアンに変換する (バイト列のエンディアンを吸収)
@@ -207,26 +272,29 @@ inline auto to_big_endian(uint64_t const v) noexcept -> uint64_t {
   }
 }
 
+template <bool Upper>
+constexpr auto hex_digit(uint8_t const v) noexcept -> char {
+  return static_cast<char>(v < 10 ? ('0' + v) : ((Upper ? 'A' : 'a') + (v - 10)));
+}
+
 template <bool Upper, bool Hyphen>
 inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
-  auto const in{simde_mm_load_si128(reinterpret_cast<simde__m128i const*>(u.data.data()))};
-  auto const mask{simde_mm_set1_epi8(0x0F)};
-
-  simde__m128i const table = Upper
-    ? simde_mm_setr_epi8('0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F')
-    : simde_mm_setr_epi8('0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f');
-
-  auto const low{simde_mm_and_si128(in, mask)};
-  auto const high{simde_mm_and_si128(simde_mm_srli_epi16(in, 4), mask)};
-  auto const hex_low{simde_mm_shuffle_epi8(table, low)};
-  auto const hex_high{simde_mm_shuffle_epi8(table, high)};
-  auto const res1{simde_mm_unpacklo_epi8(hex_high, hex_low)};
-  auto const res2{simde_mm_unpackhi_epi8(hex_high, hex_low)};
-
+#if defined(UUID7PP_SIMD_X86)
+  auto const in{_mm_load_si128(reinterpret_cast<__m128i const*>(u.data.data()))};
+  auto const mask{_mm_set1_epi8(0x0F)};
+  __m128i const table = Upper
+    ? _mm_setr_epi8('0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F')
+    : _mm_setr_epi8('0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f');
+  auto const low{_mm_and_si128(in, mask)};
+  auto const high{_mm_and_si128(_mm_srli_epi16(in, 4), mask)};
+  auto const hex_low{_mm_shuffle_epi8(table, low)};
+  auto const hex_high{_mm_shuffle_epi8(table, high)};
+  auto const res1{_mm_unpacklo_epi8(hex_high, hex_low)};
+  auto const res2{_mm_unpackhi_epi8(hex_high, hex_low)};
   if constexpr (Hyphen) {
     alignas(16) char tmp[32];
-    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(tmp), res1);
-    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(tmp + 16), res2);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(tmp), res1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(tmp + 16), res2);
     std::memcpy(out, tmp, 8);
     out[8] = '-';
     std::memcpy(out + 9, tmp + 8, 4);
@@ -238,10 +306,96 @@ inline auto to_chars_impl(uuid const& u, char* out) noexcept -> void {
     std::memcpy(out + 24, tmp + 20, 12);
   } else {
     // 2 回の直接 storeu で tmp 経由の memcpy を避ける (YMM 経由より約 5.3ns 高速)
-    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(out), res1);
-    simde_mm_storeu_si128(reinterpret_cast<simde__m128i*>(out + 16), res2);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(out), res1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(out + 16), res2);
   }
+#elif defined(UUID7PP_SIMD_NEON)
+  alignas(16) static constexpr char kLower[16] = {'0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'};
+  alignas(16) static constexpr char kUpper[16] = {'0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'};
+  uint8x16_t const in{vld1q_u8(u.data.data())};
+  uint8x16_t const mask{vdupq_n_u8(0x0F)};
+  uint8x16_t const table{vld1q_u8(reinterpret_cast<uint8_t const*>(Upper ? kUpper : kLower))};
+  auto const low{vandq_u8(in, mask)};
+  auto const high{vandq_u8(vshrq_n_u8(in, 4), mask)};
+  auto const hex_low{vqtbl1q_u8(table, low)};
+  auto const hex_high{vqtbl1q_u8(table, high)};
+  auto const res1{vzip1q_u8(hex_high, hex_low)};
+  auto const res2{vzip2q_u8(hex_high, hex_low)};
+  if constexpr (Hyphen) {
+    alignas(16) char tmp[32];
+    vst1q_u8(reinterpret_cast<uint8_t*>(tmp), res1);
+    vst1q_u8(reinterpret_cast<uint8_t*>(tmp + 16), res2);
+    std::memcpy(out, tmp, 8);
+    out[8] = '-';
+    std::memcpy(out + 9, tmp + 8, 4);
+    out[13] = '-';
+    std::memcpy(out + 14, tmp + 12, 4);
+    out[18] = '-';
+    std::memcpy(out + 19, tmp + 16, 4);
+    out[23] = '-';
+    std::memcpy(out + 24, tmp + 20, 12);
+  } else {
+    vst1q_u8(reinterpret_cast<uint8_t*>(out), res1);
+    vst1q_u8(reinterpret_cast<uint8_t*>(out + 16), res2);
+  }
+#elif defined(UUID7PP_SIMD_WASM)
+  alignas(16) static constexpr char kLower[16] = {'0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'};
+  alignas(16) static constexpr char kUpper[16] = {'0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'};
+  auto const in{wasm_v128_load(u.data.data())};
+  auto const mask{wasm_i8x16_splat(0x0F)};
+  auto const table{wasm_v128_load(Upper ? kUpper : kLower)};
+  auto const low{wasm_v128_and(in, mask)};
+  auto const high{wasm_v128_and(wasm_u8x16_shr(in, 4), mask)};
+  auto const hex_low{wasm_i8x16_swizzle(table, low)};
+  auto const hex_high{wasm_i8x16_swizzle(table, high)};
+  auto const res1{wasm_i8x16_shuffle(hex_high, hex_low,
+    0,16,1,17,2,18,3,19,4,20,5,21,6,22,7,23)};
+  auto const res2{wasm_i8x16_shuffle(hex_high, hex_low,
+    8,24,9,25,10,26,11,27,12,28,13,29,14,30,15,31)};
+  if constexpr (Hyphen) {
+    alignas(16) char tmp[32];
+    wasm_v128_store(tmp, res1);
+    wasm_v128_store(tmp + 16, res2);
+    std::memcpy(out, tmp, 8);
+    out[8] = '-';
+    std::memcpy(out + 9, tmp + 8, 4);
+    out[13] = '-';
+    std::memcpy(out + 14, tmp + 12, 4);
+    out[18] = '-';
+    std::memcpy(out + 19, tmp + 16, 4);
+    out[23] = '-';
+    std::memcpy(out + 24, tmp + 20, 12);
+  } else {
+    wasm_v128_store(out, res1);
+    wasm_v128_store(out + 16, res2);
+  }
+#else
+  if constexpr (Hyphen) {
+    char tmp[32];
+    for (int i = 0; i < 16; ++i) {
+      auto const b{u.data[i]};
+      tmp[i * 2]     = hex_digit<Upper>(static_cast<uint8_t>(b >> 4));
+      tmp[i * 2 + 1] = hex_digit<Upper>(static_cast<uint8_t>(b & 0x0F));
+    }
+    std::memcpy(out, tmp, 8);
+    out[8] = '-';
+    std::memcpy(out + 9, tmp + 8, 4);
+    out[13] = '-';
+    std::memcpy(out + 14, tmp + 12, 4);
+    out[18] = '-';
+    std::memcpy(out + 19, tmp + 16, 4);
+    out[23] = '-';
+    std::memcpy(out + 24, tmp + 20, 12);
+  } else {
+    for (int i = 0; i < 16; ++i) {
+      auto const b{u.data[i]};
+      out[i * 2]     = hex_digit<Upper>(static_cast<uint8_t>(b >> 4));
+      out[i * 2 + 1] = hex_digit<Upper>(static_cast<uint8_t>(b & 0x0F));
+    }
+  }
+#endif
 }
+
 template <bool ExpectHyphen>
 inline auto from_chars_impl(std::string_view s) noexcept -> std::optional<uuid> {
     alignas(16) char clean[32];
@@ -259,21 +413,66 @@ inline auto from_chars_impl(std::string_view s) noexcept -> std::optional<uuid> 
         if (s.length() != 32) return std::nullopt;
     }
 
-    auto const v1{simde_mm_loadu_si128(reinterpret_cast<simde__m128i const*>(hex))};
-    auto const v2{simde_mm_loadu_si128(reinterpret_cast<simde__m128i const*>(hex + 16))};
-    simde__m128i valid1, valid2;
+#if defined(UUID7PP_SIMD_X86)
+    auto const v1{_mm_loadu_si128(reinterpret_cast<__m128i const*>(hex))};
+    auto const v2{_mm_loadu_si128(reinterpret_cast<__m128i const*>(hex + 16))};
+    __m128i valid1, valid2;
     auto const n1{hex_to_nibble_simd(v1, valid1)};
     auto const n2{hex_to_nibble_simd(v2, valid2)};
-    if (simde_mm_movemask_epi8(simde_mm_and_si128(valid1, valid2)) != 0xFFFF) [[unlikely]] return std::nullopt;
-
-    auto const mult{simde_mm_setr_epi8(16, 1, 16, 1, 16, 1, 16, 1,
-                                       16, 1, 16, 1, 16, 1, 16, 1)};
-    auto const p1{simde_mm_maddubs_epi16(n1, mult)};
-    auto const p2{simde_mm_maddubs_epi16(n2, mult)};
-    auto const packed{simde_mm_packus_epi16(p1, p2)};
+    if (_mm_movemask_epi8(_mm_and_si128(valid1, valid2)) != 0xFFFF) [[unlikely]] return std::nullopt;
+    auto const mult{_mm_setr_epi8(16, 1, 16, 1, 16, 1, 16, 1,
+                                  16, 1, 16, 1, 16, 1, 16, 1)};
+    auto const p1{_mm_maddubs_epi16(n1, mult)};
+    auto const p2{_mm_maddubs_epi16(n2, mult)};
+    auto const packed{_mm_packus_epi16(p1, p2)};
     uuid res;
-    simde_mm_store_si128(reinterpret_cast<simde__m128i*>(res.data.data()), packed);
+    _mm_store_si128(reinterpret_cast<__m128i*>(res.data.data()), packed);
     return res;
+#elif defined(UUID7PP_SIMD_NEON)
+    auto const v1{vld1q_u8(reinterpret_cast<uint8_t const*>(hex))};
+    auto const v2{vld1q_u8(reinterpret_cast<uint8_t const*>(hex + 16))};
+    uint8x16_t valid1, valid2;
+    auto const n1{hex_to_nibble_simd(v1, valid1)};
+    auto const n2{hex_to_nibble_simd(v2, valid2)};
+    if (vminvq_u8(vandq_u8(valid1, valid2)) != 0xFF) [[unlikely]] return std::nullopt;
+    auto const tens{vuzp1q_u8(n1, n2)};
+    auto const ones{vuzp2q_u8(n1, n2)};
+    auto const packed{vorrq_u8(vshlq_n_u8(tens, 4), ones)};
+    uuid res;
+    vst1q_u8(res.data.data(), packed);
+    return res;
+#elif defined(UUID7PP_SIMD_WASM)
+    auto const v1{wasm_v128_load(hex)};
+    auto const v2{wasm_v128_load(hex + 16)};
+    v128_t valid1, valid2;
+    auto const n1{hex_to_nibble_simd(v1, valid1)};
+    auto const n2{hex_to_nibble_simd(v2, valid2)};
+    if (!wasm_i8x16_all_true(wasm_v128_and(valid1, valid2))) [[unlikely]] return std::nullopt;
+    auto const tens{wasm_i8x16_shuffle(n1, n2,
+      0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30)};
+    auto const ones{wasm_i8x16_shuffle(n1, n2,
+      1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31)};
+    auto const packed{wasm_i8x16_add(wasm_i8x16_shl(tens, 4), ones)};
+    uuid res;
+    wasm_v128_store(res.data.data(), packed);
+    return res;
+#else
+    auto const nibble = [](char const c) noexcept -> int {
+      auto const u = static_cast<unsigned char>(c);
+      if (u >= '0' && u <= '9') return u - '0';
+      if (u >= 'a' && u <= 'f') return u - 'a' + 10;
+      if (u >= 'A' && u <= 'F') return u - 'A' + 10;
+      return -1;
+    };
+    uuid res;
+    for (int i = 0; i < 16; ++i) {
+      auto const hi = nibble(hex[i * 2]);
+      auto const lo = nibble(hex[i * 2 + 1]);
+      if ((hi | lo) < 0) [[unlikely]] return std::nullopt;
+      res.data[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    return res;
+#endif
 }
 } // namespace detail
 
@@ -344,7 +543,7 @@ private:
   static inline auto pack(uint64_t const ms, uint16_t const counter, uint64_t const entropy) noexcept -> uuid {
     auto const high_final{((ms & 0xFFFF'FFFF'FFFFu) << 16) | (0x7000u | (counter & 0x0FFFu))};
     auto const low_final{(entropy & 0x3FFF'FFFF'FFFF'FFFFu) | 0x8000'0000'0000'0000u};
-    // std::byteswap is a single bswap on little-endian x86, cheaper than simde shuffle.
+    // std::byteswap is a single bswap on little-endian x86.
     auto const hi_be{detail::to_big_endian(high_final)};
     auto const lo_be{detail::to_big_endian(low_final)};
     uuid res;

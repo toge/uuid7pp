@@ -1,6 +1,5 @@
 {
   "dependencies": [
-    "simde",
     {
       "name": "catch2",
       "platform": "!wasm32"

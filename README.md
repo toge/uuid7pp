@@ -2,19 +2,19 @@
 
 [![CI](https://github.com/toge/uuid7pp/actions/workflows/ci.yml/badge.svg)](https://github.com/toge/uuid7pp/actions/workflows/ci.yml)
 
-高速に動作する C++26 向けの UUID v7 生成・変換ライブラリです。SIMD (SSSE3/SSE4.1) を活用し、ロックフリーかつスレッドセーフな設計により、128ビット UUID の生成と文字列変換を高速に行います。
+高速に動作する C++26 向けの UUID v7 生成・変換ライブラリです。SIMD (x86 SSSE3 / AArch64 NEON / WASM SIMD、非対応環境ではスカラー) を活用し、ロックフリーかつスレッドセーフな設計により、128ビット UUID の生成と文字列変換を高速に行います。
 
 ## 特徴
 
 - **超高速生成**: `xoshiro256++` PRNGとSIMD命令を活用し、レジスタ内でUUID構造を構築します。
-- **SIMD 最適化**: 文字列変換(Hex変換)、パース、UUID比較にSIMD命令を使用しています。
+- **SIMD 最適化**: 文字列変換(Hex変換)、パース、UUID比較にSIMD命令を使用しています。SIMD非対応環境ではスカラー実装へ自動フォールバックします。
 - **ゼロアロケーション**: `to_chars` 関数を使用することで、ヒープメモリ割当なしで文字列化が可能。
 - **UUID v7 準拠**: RFC 9562 に基づく48bitタイムスタンプ、バージョン7、および単調増加性をサポート。
 - **時刻指定生成**: 過去や未来の特定の時刻を指定したUUIDv7の生成。
 - **エコシステム統合**: `std::hash` および `std::format` (`std::formatter`) をサポート。
 - **スレッドセーフ**: `thread_local` を利用した状態管理により、ロックフリーで動作。
 - **モダン C++**: C++26 の機能を活用（C++23でも動作可能）。
-- **ポータブル SIMD**: [SIMDe](https://github.com/simd-everywhere/simde) を利用しているため、x86 以外（ARM NEON 等）への移植性も考慮されています。
+- **ポータブル SIMD**: x86 SSSE3、AArch64 NEON、WASM SIMD をネイティブ intrinsic で自前実装し、外部 SIMD ライブラリに依存しません。SIMD 非対応環境ではスカラー実装にフォールバックし、`UUID7PP_NO_SIMD` を定義すると明示的にスカラー実装を選択できます。
 
 ## パフォーマンス (ベンチマーク)
 
@@ -79,8 +79,7 @@ uuid7pp::to_chars(id, buf, true, false); // ハイフンあり、小文字
 ## インストール
 
 ### 依存関係
-- C++23 以上のコンパイラ
-- [SIMDe](https://github.com/simd-everywhere/simde)
+- C++23 以上のコンパイラ（外部 SIMD ライブラリは不要です）
 
 ### CMake による組み込み
 ```cmake

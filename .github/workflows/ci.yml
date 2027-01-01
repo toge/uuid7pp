@@ -132,11 +132,13 @@ jobs:
 
       - name: Verify single header compiles (hosted & WASI wasm)
         run: |
-          /opt/wasi-sdk/bin/clang++ -std=c++23 -I . -I build/vcpkg_installed/wasm32-wasip1/include -c test/smoke_no_exceptions.cpp -o /tmp/uuid_wasip1.o
+          /opt/wasi-sdk/bin/clang++ -std=c++23 -I . -c test/smoke_no_exceptions.cpp -o /tmp/uuid_wasip1.o
           file /tmp/uuid_wasip1.o | grep -q WebAssembly
           # hosted でも -fno-exceptions で検証
-          HOST_SIMDE=build/vcpkg_installed/wasm32-wasip1/include
-          g++ -std=c++23 -I . -I $HOST_SIMDE -fno-exceptions -c test/smoke_no_exceptions.cpp -o /tmp/uuid_noexc.o
+          g++ -std=c++23 -I . -fno-exceptions -c test/smoke_no_exceptions.cpp -o /tmp/uuid_noexc.o
+          # WASM SIMD (wasm32-wasip1) 経路も検証
+          /opt/wasi-sdk/bin/clang++ --target=wasm32-wasip1 -std=c++23 -O2 -msimd128 -I . -fno-exceptions test/smoke_no_exceptions.cpp -o /tmp/uuid_wasm_simd.wasm
+          wasmtime /tmp/uuid_wasm_simd.wasm
 
   linux-wasip2:
     runs-on: ubuntu-latest
@@ -205,7 +207,7 @@ jobs:
 
       - name: Verify single header compiles (WASM wasm2)
         run: |
-          /opt/wasi-sdk/bin/clang++ --target=wasm32-wasip2 -std=c++23 -I . -I build/vcpkg_installed/wasm32-wasip2/include -c test/smoke_no_exceptions.cpp -o /tmp/uuid_wasip2.o
+          /opt/wasi-sdk/bin/clang++ --target=wasm32-wasip2 -std=c++23 -I . -c test/smoke_no_exceptions.cpp -o /tmp/uuid_wasip2.o
           file /tmp/uuid_wasip2.o | grep -q WebAssembly
 
   windows-msvc:
