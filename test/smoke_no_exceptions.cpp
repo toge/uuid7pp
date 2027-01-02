@@ -13,6 +13,15 @@
 #endif
 #include <string_view>
 
+#ifndef UUID7PP_VERSION
+#  error "UUID7PP_VERSION is not defined"
+#endif
+#if !defined(UUID7PP_VERSION_MAJOR) || !defined(UUID7PP_VERSION_MINOR) || !defined(UUID7PP_VERSION_PATCH)
+#  error "UUID7PP_VERSION_{MAJOR,MINOR,PATCH} must be defined"
+#endif
+static_assert(sizeof(UUID7PP_VERSION) > 1);
+static_assert(UUID7PP_VERSION_MAJOR >= 0 && UUID7PP_VERSION_MINOR >= 0 && UUID7PP_VERSION_PATCH >= 0);
+
 int main() {
   using namespace uuid7pp;
 

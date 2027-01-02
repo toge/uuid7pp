@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify version matches tag
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          BASE_VER="${TAG_VER%%-*}"
+          grep -Fqx "#define UUID7PP_VERSION \"${BASE_VER}\"" uuid7pp.hpp
+          grep -Fq "project(uuid7pp VERSION ${BASE_VER} " CMakeLists.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          EXTRA_ARGS=()
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "uuid7pp ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            "${EXTRA_ARGS[@]}" \
+            uuid7pp.hpp LICENSE

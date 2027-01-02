@@ -2,18 +2,18 @@
 
 [![CI](https://github.com/toge/uuid7pp/actions/workflows/ci.yml/badge.svg)](https://github.com/toge/uuid7pp/actions/workflows/ci.yml)
 
-高速に動作する C++26 向けの UUID v7 生成・変換ライブラリです。SIMD (x86 SSSE3 / AArch64 NEON / WASM SIMD、非対応環境ではスカラー) を活用し、ロックフリーかつスレッドセーフな設計により、128ビット UUID の生成と文字列変換を高速に行います。
+高速に動作する C++23 以上の UUID v7 生成・変換ライブラリです。SIMD (x86 SSSE3 / AArch64 NEON / WASM SIMD、非対応環境ではスカラー) を活用し、ロックフリーかつスレッドセーフな設計により、128ビット UUID の生成と文字列変換を高速に行います。
 
 ## 特徴
 
-- **超高速生成**: `xoshiro256++` PRNGとSIMD命令を活用し、レジスタ内でUUID構造を構築します。
+- **超高速生成**: `xoshiro256++` PRNG とビット操作により、少ない命令数で UUID v7 を生成します。
 - **SIMD 最適化**: 文字列変換(Hex変換)、パース、UUID比較にSIMD命令を使用しています。SIMD非対応環境ではスカラー実装へ自動フォールバックします。
 - **ゼロアロケーション**: `to_chars` 関数を使用することで、ヒープメモリ割当なしで文字列化が可能。
 - **UUID v7 準拠**: RFC 9562 に基づく48bitタイムスタンプ、バージョン7、および単調増加性をサポート。
 - **時刻指定生成**: 過去や未来の特定の時刻を指定したUUIDv7の生成。
 - **エコシステム統合**: `std::hash` および `std::format` (`std::formatter`) をサポート。
 - **スレッドセーフ**: `thread_local` を利用した状態管理により、ロックフリーで動作。
-- **モダン C++**: C++26 の機能を活用（C++23でも動作可能）。
+- **モダン C++**: C++23 以上の機能（`if consteval`、`std::byteswap` など）を活用しています。
 - **ポータブル SIMD**: x86 SSSE3、AArch64 NEON、WASM SIMD をネイティブ intrinsic で自前実装し、外部 SIMD ライブラリに依存しません。SIMD 非対応環境ではスカラー実装にフォールバックし、`UUID7PP_NO_SIMD` を定義すると明示的にスカラー実装を選択できます。
 
 ## パフォーマンス (ベンチマーク)
@@ -76,10 +76,28 @@ auto const id = uuid7pp::generator::generate();
 uuid7pp::to_chars(id, buf, true, false); // ハイフンあり、小文字
 ```
 
+## 主な API
+
+| API | 説明 |
+| :--- | :--- |
+| `uuid7pp::uuid` | 128ビット UUID 値。`==` / `<=>`、`std::hash`、`std::formatter` に対応 |
+| `generator::generate()` / `generate_at(uint64_t)` | 現在時刻／指定ミリ秒で UUID v7 を生成（WASI では `generate_at(uint64_t)` のみ） |
+| `generator::generate_at(time_point)` | `std::chrono::system_clock::time_point` 指定で生成（hosted のみ） |
+| `generator::generate_batch(uuid*, std::size_t)` | 複数 UUID を一括生成（hosted のみ） |
+| `generator::seed(uint64_t)` / `reset()` | PRNG のシード設定／TLS 状態のリセット |
+| `to_chars(u, out, hyphen, upper)` / `to_chars_*` | バッファへ直接文字列化（ゼロアロケーション） |
+| `to_string(u, hyphen, upper)` | `std::string` へ文字列化 |
+| `from_chars(std::string_view)` | 36文字（ハイフンあり）/32文字（ハイフンなし）をパース。大文字小文字を区別しない |
+| `extract_timestamp(u)` / `extract_timestamp_fast(u)` | タイムスタンプを `time_point` / `uint64_t` ミリ秒で抽出（fast は WASI でも利用可） |
+| `get_version(u)` / `is_v7(u)` | バージョン取得／v7 判定 |
+| `UUID7PP_VERSION` / `UUID7PP_VERSION_MAJOR` ほか | ヘッダのバージョン（`"0.1.0"` と各数値） |
+
 ## インストール
 
-### 依存関係
-- C++23 以上のコンパイラ（外部 SIMD ライブラリは不要です）
+### 依存関係・対応環境
+- C++23 以上のコンパイラ（外部ライブラリは不要です）
+- CI 検証環境: Linux (GCC 14–16 / Clang 19–22)、Windows (MSVC)、macOS、WASI (`wasm32-wasip1` / `wasm32-wasip2`)
+- SIMD: x86 SSSE3 / AArch64 NEON / WASM SIMD（非対応環境はスカラー実装。`UUID7PP_NO_SIMD` でスカラー固定可）
 
 ### 単一ヘッダとしての利用 (Wandbox / Compiler Explorer)
 
@@ -93,7 +111,7 @@ target_link_libraries(your_target PRIVATE uuid7pp::uuid7pp)
 
 ## WASI 対応
 
-`wasm32-wasip1` / `wasm32-wasip2` ターゲットでは、`__wasm__ && __wasi__` を満たす場合にヘッダ内で `UUID7PP_WASIP1` を自動定義し、OS 依存 API を無効化します。手動で有効化するためのコンパイラフラグや CMake オプションはありません。WASI 向けビルドでも `-fno-exceptions` でビルドできます。
+`wasm32-wasip1` / `wasm32-wasip2` ターゲットでは、`__wasm__ && __wasi__` を満たす場合にヘッダ内で `UUID7PP_WASIP1`（wasm32-wasip1 / wasm32-wasip2 共通のマクロ名）を自動定義し、OS 依存 API を無効化します。手動で有効化するためのコンパイラフラグや CMake オプションはありません。WASI 向けビルドでも `-fno-exceptions` でビルドできます。
 
 ### WASI 環境での生成
 
