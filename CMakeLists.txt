@@ -83,6 +83,7 @@ if(UUID7PP_INSTALL)
     ## Installation
     install(TARGETS uuid7pp EXPORT uuid7ppTargets)
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/uuid7pp.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
 
     install(EXPORT uuid7ppTargets
         FILE uuid7ppTargets.cmake

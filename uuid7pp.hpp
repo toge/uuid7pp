@@ -22,8 +22,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#ifndef UUID7PP_HPP__
-#define UUID7PP_HPP__
+#ifndef UUID7PP_HPP_
+#define UUID7PP_HPP_
 
 // wasip1 環境では OS に依存する機能 (std::random_device / std::chrono::system_clock)
 // を使用する次の API が無効化される:
@@ -692,7 +692,7 @@ public:
  * 36文字(ハイフンあり)または32文字(ハイフンなし)を書き込み。ヌル終端は行わない。
  *
  * @param u 変換対象のUUID
- * @param out 書き込み先のバッファ (最低36バイトの空きが必要)
+ * @param out 書き込み先のバッファ (hyphen=true で最低36バイト、false で最低32バイト)
  * @param hyphen ハイフン ('-') を挿入するかどうか。デフォルトはtrue。
  * @param upper 16進数文字を大文字にするかどうか。デフォルトはfalse。
  */
@@ -709,7 +709,7 @@ inline auto to_chars(uuid const& u, char* out, bool const hyphen = true, bool co
 /**
  * @brief 大文字・ハイフン指定ありでUUIDをバッファに直接書き込む (unsafe API)
  * @param u 変換対象のUUID
- * @param out 書き込み先のバッファ (最低36バイトの空きが必要)
+ * @param out 書き込み先のバッファ (hyphen=true で最低36バイト、false で最低32バイト)
  * @param hyphen ハイフン ('-') を挿入するかどうか。デフォルトはtrue。
  */
 inline auto to_chars_upper(uuid const& u, char* out, bool const hyphen = true) noexcept -> void {
@@ -720,7 +720,7 @@ inline auto to_chars_upper(uuid const& u, char* out, bool const hyphen = true) n
 /**
  * @brief 小文字・ハイフン指定ありでUUIDをバッファに直接書き込む (unsafe API)
  * @param u 変換対象のUUID
- * @param out 書き込み先のバッファ (最低36バイトの空きが必要)
+ * @param out 書き込み先のバッファ (hyphen=true で最低36バイト、false で最低32バイト)
  * @param hyphen ハイフン ('-') を挿入するかどうか。デフォルトはtrue。
  */
 inline auto to_chars_lower(uuid const& u, char* out, bool const hyphen = true) noexcept -> void {
@@ -909,4 +909,4 @@ struct std::formatter<uuid7pp::uuid> {
 
 #endif // __cpp_lib_format
 
-#endif // UUID7PP_HPP__
+#endif // UUID7PP_HPP_
