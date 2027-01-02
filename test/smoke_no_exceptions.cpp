@@ -13,6 +13,11 @@
 #endif
 #include <string_view>
 
+#ifndef UUID7PP_VERSION
+#  error "UUID7PP_VERSION is not defined"
+#endif
+static_assert(sizeof(UUID7PP_VERSION) > 1);
+
 int main() {
   using namespace uuid7pp;
 

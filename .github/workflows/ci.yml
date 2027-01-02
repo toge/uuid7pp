@@ -65,6 +65,74 @@ jobs:
       - name: Test
         run: ctest --test-dir build -V
 
+  install-consumer:
+    runs-on: ubuntu-latest
+    container: fedora:44
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: dnf install -y gcc-c++ cmake ninja-build
+
+      - name: Build and install
+        run: |
+          cmake -B build-install -S . -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DUUID7PP_BUILD_TEST=OFF \
+            -DUUID7PP_BUILD_SAMPLE=OFF
+          cmake --build build-install
+          cmake --install build-install --prefix "$PWD/install"
+
+      - name: Build downstream consumer
+        run: |
+          cmake -S test/consumer -B build-consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/install"
+          cmake --build build-consumer
+          ./build-consumer/consumer
+
+  sanitizers:
+    runs-on: ubuntu-latest
+    container: fedora:44
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: dnf install -y gcc-c++ cmake ninja-build git curl zip unzip tar libasan libubsan
+
+      - name: Restore vcpkg cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/vcpkg
+            build/vcpkg_installed
+          key: ${{ runner.os }}-sanitizers-vcpkg-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            ${{ runner.os }}-sanitizers-vcpkg-
+
+      - name: Install vcpkg
+        run: |
+          if [ ! -d ~/vcpkg ]; then
+            git clone https://github.com/microsoft/vcpkg.git ~/vcpkg
+            ~/vcpkg/bootstrap-vcpkg.sh
+          fi
+
+      - name: Configure
+        run: |
+          cmake -B build -S . -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build -V
+
   linux-wasip1:
     runs-on: ubuntu-latest
     container: fedora:44
@@ -209,6 +277,8 @@ jobs:
         run: |
           /opt/wasi-sdk/bin/clang++ --target=wasm32-wasip2 -std=c++23 -I . -c test/smoke_no_exceptions.cpp -o /tmp/uuid_wasip2.o
           file /tmp/uuid_wasip2.o | grep -q WebAssembly
+          /opt/wasi-sdk/bin/clang++ --target=wasm32-wasip2 -std=c++23 -O2 -msimd128 -I . -fno-exceptions test/smoke_no_exceptions.cpp -o /tmp/uuid_wasm_simd2.wasm
+          wasmtime /tmp/uuid_wasm_simd2.wasm
 
   windows-msvc:
     runs-on: windows-latest

@@ -90,6 +90,7 @@ uuid7pp::to_chars(id, buf, true, false); // ハイフンあり、小文字
 | `from_chars(std::string_view)` | 36文字（ハイフンあり）/32文字（ハイフンなし）をパース。大文字小文字を区別しない |
 | `extract_timestamp(u)` / `extract_timestamp_fast(u)` | タイムスタンプを `time_point` / `uint64_t` ミリ秒で抽出（fast は WASI でも利用可） |
 | `get_version(u)` / `is_v7(u)` | バージョン取得／v7 判定 |
+| `UUID7PP_VERSION` / `UUID7PP_VERSION_MAJOR` ほか | ヘッダのバージョン（`"0.1.0"` と各数値） |
 
 ## インストール
 

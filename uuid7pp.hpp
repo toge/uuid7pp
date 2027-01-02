@@ -25,6 +25,12 @@
 #ifndef UUID7PP_HPP_
 #define UUID7PP_HPP_
 
+// ライブラリのバージョン
+#define UUID7PP_VERSION_MAJOR 0
+#define UUID7PP_VERSION_MINOR 1
+#define UUID7PP_VERSION_PATCH 0
+#define UUID7PP_VERSION "0.1.0"
+
 // wasip1 環境では OS に依存する機能 (std::random_device / std::chrono::system_clock)
 // を使用する次の API が無効化される:
 //   generate() / generate_batch() / generate_at(time_point) / extract_timestamp(time_point)
